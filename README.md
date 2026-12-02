@@ -95,3 +95,15 @@ To learn more about React Native, take a look at the following resources:
 - [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
 - [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
 - [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+
+## Audio Question
+
+- Chạm dấu **+** ở giữa màn hình để mở trình chọn tệp của máy.
+- Chọn một hoặc nhiều tệp `.mp3`, sau đó bấm **Lưu**. Bấm **Hủy** để bỏ lựa chọn.
+- App sao chép audio vào thư mục Documents riêng và lưu danh sách trên máy, giữ lại sau khi khởi động lại.
+- **Phát tất cả** phát từ đầu theo thứ tự danh sách, tự chuyển audio và dừng khi hết. **Dừng phát** kết thúc lượt hiện tại; lần phát sau bắt đầu lại từ audio đầu tiên.
+- Nếu một audio lỗi, app dừng và thông báo tên tệp.
+
+Sau khi cài dependencies bằng `npm install`, cần build lại app để liên kết các native module mới. Với iOS chạy `bundle exec pod install --project-directory=ios` trước `npm run ios`.
+
+Kiểm tra: `npx tsc --noEmit`, `npm run lint`, `npm test -- --runInBand --watchman=false`.
