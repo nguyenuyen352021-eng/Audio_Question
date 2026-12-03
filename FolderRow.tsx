@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import type { AudioFolder } from './library';
+import { theme, interactiveStyle } from './theme';
 
 type Props = {
   folder: AudioFolder;
@@ -23,7 +24,7 @@ type Props = {
 
 export default function FolderRow(props: Props) {
   const offset = useRef(new Animated.Value(0)).current;
-  const width = props.folder.id === '__unfiled__' ? 76 : 228;
+  const width = props.folder.id === '__unfiled__' ? 76 : 244;
   useEffect(() => {
     Animated.spring(offset, {
       toValue: props.revealed ? -width : 0,
@@ -125,7 +126,10 @@ export default function FolderRow(props: Props) {
             }
             disabled={props.disabled}
             onPress={action.onPress}
-            style={[styles.action, { backgroundColor: action.color }]}
+            style={interactiveStyle([
+              styles.action,
+              { backgroundColor: action.color },
+            ])}
           >
             <Text style={styles.actionText}>{action.label}</Text>
           </Pressable>
@@ -162,7 +166,7 @@ export default function FolderRow(props: Props) {
             }
             props.revealed ? props.onReveal(false) : props.onOpen();
           }}
-          style={styles.row}
+          style={interactiveStyle(styles.row)}
         >
           <Text style={styles.icon}>▣</Text>
           <View style={styles.content}>
@@ -190,13 +194,21 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     flexDirection: 'row',
+    gap: 8,
   },
-  action: { width: 76, alignItems: 'center', justifyContent: 'center' },
+  action: {
+    borderRadius: 12,
+    width: 76,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   actionText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 18,
+    padding: 16,
+    minHeight: 80,
+    gap: 8,
     borderRadius: 18,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -204,6 +216,6 @@ const styles = StyleSheet.create({
   },
   icon: { color: '#5157DB', fontSize: 20, fontWeight: '700', width: 30 },
   content: { flex: 1 },
-  name: { fontSize: 16, fontWeight: '600', color: '#202542' },
-  meta: { fontSize: 12, color: '#737991', marginTop: 6 },
+  name: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: theme.text },
+  meta: { fontSize: 14, lineHeight: 20, color: theme.muted, marginTop: 6 },
 });

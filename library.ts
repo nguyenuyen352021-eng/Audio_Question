@@ -1,6 +1,13 @@
 export const LIBRARY_KEY = 'audio-questions.library.v2';
 export const LEGACY_KEY = 'audio-questions.v1';
 
+export type PlaybackBreakMode = 'time_based' | 'marking_based' | 'hybrid';
+export type MarkingStatus = 'mastered' | 'review_again';
+export const MARKING_LABELS: Record<MarkingStatus, string> = {
+  mastered: 'Đã thuộc',
+  review_again: 'Học lại',
+};
+
 export type AudioQuestion = {
   id: string;
   name: string;
@@ -8,6 +15,7 @@ export type AudioQuestion = {
   fileName: string;
   addedOn: string;
   folderId: string | null;
+  markingStatus?: MarkingStatus;
 };
 export type AudioFolder = { id: string; name: string };
 export type AudioLibrary = { audios: AudioQuestion[]; folders: AudioFolder[] };
@@ -44,6 +52,9 @@ export function parseLibrary(raw: string): AudioLibrary {
     !value.audios.every(
       (audio: AudioQuestion) =>
         isAudio(audio) &&
+        (audio.markingStatus === undefined ||
+          audio.markingStatus === 'mastered' ||
+          audio.markingStatus === 'review_again') &&
         typeof audio.addedOn === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(audio.addedOn) &&
         (audio.folderId === null ||

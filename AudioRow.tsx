@@ -7,7 +7,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { AudioQuestion } from './library';
+import { MARKING_LABELS, type AudioQuestion } from './library';
+import { theme, interactiveStyle } from './theme';
 
 type Props = {
   audio: AudioQuestion;
@@ -23,8 +24,9 @@ type Props = {
   onSelect: () => void;
   onPlay: () => void;
   onDelete: () => void;
+  onEdit: () => void;
 };
-const REVEAL_WIDTH = 88;
+const REVEAL_WIDTH = 168;
 
 export default function AudioRow(props: Props) {
   const offset = useRef(new Animated.Value(0)).current;
@@ -36,57 +38,95 @@ export default function AudioRow(props: Props) {
     }).start();
   }, [offset, props.revealed, props.selecting]);
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gesture) =>
-          !props.disabled &&
-          !props.selecting &&
-          Math.abs(gesture.dx) > 12 &&
-          Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
-        onPanResponderGrant: () => offset.stopAnimation(),
-        onPanResponderMove: (_, gesture) => {
-          const start = props.revealed ? -REVEAL_WIDTH : 0;
-          offset.setValue(
-            Math.max(-REVEAL_WIDTH, Math.min(0, start + gesture.dx)),
-          );
-        },
-        onPanResponderRelease: (_, gesture) => {
-          const start = props.revealed ? -REVEAL_WIDTH : 0;
-          const open =
-            gesture.vx < -0.5 ||
-            (gesture.vx <= 0.5 && start + gesture.dx < -REVEAL_WIDTH / 2);
-          props.onReveal(open);
-          Animated.spring(offset, {
-            toValue: open ? -REVEAL_WIDTH : 0,
-            useNativeDriver: true,
-            bounciness: 0,
-          }).start();
-        },
-        onPanResponderTerminate: () => {
-          Animated.spring(offset, {
-            toValue: props.revealed ? -REVEAL_WIDTH : 0,
-            useNativeDriver: true,
-            bounciness: 0,
-          }).start();
-        },
-      }),
-    [offset, props],
-  );
+  const latest = useRef(props);
+  latest.current = props;
+  const swiping = useRef(false);
+  const suppressPress = useRef(false);
+  const dragStart = useRef(0);
+  const dragPosition = useRef(0);
+
+  const responder = useMemo(() => {
+    const settle = (open: boolean) => {
+      Animated.spring(offset, {
+        toValue: open ? -REVEAL_WIDTH : 0,
+        useNativeDriver: true,
+        bounciness: 0,
+      }).start();
+    };
+    const shouldCapture = (_: unknown, gesture: { dx: number; dy: number }) =>
+      !latest.current.disabled &&
+      !latest.current.selecting &&
+      Math.abs(gesture.dx) > 10 &&
+      Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5;
+    const finish = (dx: number, vx: number) => {
+      swiping.current = false;
+      suppressPress.current = true;
+      const position = dragStart.current + dx;
+      const open = vx < -0.3 || (vx <= 0.3 && position < -36);
+      latest.current.onReveal(open);
+      settle(open);
+    };
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: shouldCapture,
+      onMoveShouldSetPanResponderCapture: shouldCapture,
+      onPanResponderGrant: () => {
+        swiping.current = true;
+        suppressPress.current = true;
+        dragStart.current = latest.current.revealed ? -REVEAL_WIDTH : 0;
+        dragPosition.current = dragStart.current;
+        offset.stopAnimation();
+      },
+      onPanResponderMove: (_, gesture) => {
+        dragPosition.current = Math.max(
+          -REVEAL_WIDTH,
+          Math.min(0, dragStart.current + gesture.dx),
+        );
+        offset.setValue(dragPosition.current);
+      },
+      onPanResponderRelease: (_, gesture) => finish(gesture.dx, gesture.vx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminate: () =>
+        finish(dragPosition.current - dragStart.current, 0),
+    });
+  }, [offset]);
 
   return (
     <View style={styles.container}>
-      {props.revealed && !props.selecting && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Xóa ${props.audio.name}`}
-          disabled={props.disabled}
-          onPress={props.onDelete}
-          style={styles.deleteButton}
-        >
-          <Text style={styles.deleteText}>Xóa</Text>
-        </Pressable>
-      )}
+      <View
+        style={styles.actions}
+        pointerEvents={
+          props.revealed && !props.selecting && !props.disabled
+            ? 'auto'
+            : 'none'
+        }
+        accessibilityElementsHidden={!props.revealed || props.selecting}
+        importantForAccessibility={
+          props.revealed && !props.selecting ? 'auto' : 'no-hide-descendants'
+        }
+      >
+        {[
+          { label: 'Sửa', onPress: props.onEdit, color: '#68718C' },
+          { label: 'Xóa', onPress: props.onDelete, color: '#C83E4D' },
+        ].map(action => (
+          <Pressable
+            key={action.label}
+            accessibilityRole="button"
+            accessibilityLabel={
+              props.revealed && !props.selecting
+                ? `${action.label} ${props.audio.name}`
+                : undefined
+            }
+            disabled={props.disabled || props.selecting}
+            onPress={action.onPress}
+            style={interactiveStyle([
+              styles.actionButton,
+              { backgroundColor: action.color },
+            ])}
+          >
+            <Text style={styles.deleteText}>{action.label}</Text>
+          </Pressable>
+        ))}
+      </View>
       <Animated.View
         {...responder.panHandlers}
         style={{ transform: [{ translateX: offset }] }}
@@ -103,13 +143,13 @@ export default function AudioRow(props: Props) {
           accessibilityHint={
             props.selecting
               ? 'Chạm để chọn hoặc bỏ chọn'
-              : 'Vuốt sang trái để xóa hoặc nhấn giữ để chọn nhiều'
+              : 'Vuốt sang trái để sửa, xóa hoặc nhấn giữ để chọn nhiều'
           }
           accessibilityActions={
             props.selecting
               ? []
               : [
-                  { name: 'revealDelete', label: 'Hiện nút xóa' },
+                  { name: 'revealDelete', label: 'Hiện nút sửa và xóa' },
                   { name: 'selectAudio', label: 'Chọn nhiều audio' },
                 ]
           }
@@ -125,15 +165,22 @@ export default function AudioRow(props: Props) {
             }
           }}
           disabled={props.disabled}
-          onPress={() =>
-            props.selecting ? props.onToggle() : props.onReveal(false)
-          }
+          onPressIn={() => {
+            if (!swiping.current) {
+              suppressPress.current = false;
+            }
+          }}
+          onPress={() => {
+            if (!swiping.current && !suppressPress.current) {
+              props.selecting ? props.onToggle() : props.onReveal(false);
+            }
+          }}
           onLongPress={props.selecting ? undefined : props.onSelect}
-          style={[
+          style={interactiveStyle([
             styles.row,
             props.playing && styles.active,
             props.selected && styles.selected,
-          ]}
+          ])}
         >
           <Text style={styles.number}>
             {props.selecting
@@ -155,8 +202,23 @@ export default function AudioRow(props: Props) {
                 ? props.waiting
                   ? 'Đã phát · Đang nghỉ'
                   : 'Đang phát'
-                : 'MP3 · Đã lưu trên máy'}
+                : `Ngày tạo: ${props.audio.addedOn
+                    .split('-')
+                    .reverse()
+                    .join('/')}`}
             </Text>
+            {props.audio.markingStatus && (
+              <Text
+                style={[
+                  styles.badge,
+                  props.audio.markingStatus === 'mastered'
+                    ? styles.mastered
+                    : styles.review,
+                ]}
+              >
+                {MARKING_LABELS[props.audio.markingStatus]}
+              </Text>
+            )}
           </View>
           {!props.selecting && (
             <Pressable
@@ -166,7 +228,7 @@ export default function AudioRow(props: Props) {
               }`}
               disabled={props.disabled}
               onPress={props.onPlay}
-              style={styles.play}
+              style={interactiveStyle(styles.play)}
             >
               <Text style={styles.playText}>{props.playing ? '■' : '▶'}</Text>
             </Pressable>
@@ -181,14 +243,19 @@ const styles = StyleSheet.create({
   container: {
     borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: '#C83E4D',
+    backgroundColor: theme.background,
   },
-  deleteButton: {
+  actions: {
     position: 'absolute',
     right: 0,
     top: 0,
     bottom: 0,
-    width: REVEAL_WIDTH,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  actionButton: {
+    width: (REVEAL_WIDTH - 8) / 2,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -196,7 +263,9 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 18,
+    padding: 16,
+    minHeight: 80,
+    gap: 8,
     borderRadius: 18,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -206,11 +275,24 @@ const styles = StyleSheet.create({
   selected: { backgroundColor: '#EBECFF', borderColor: '#5157DB' },
   number: { color: '#5157DB', fontSize: 20, fontWeight: '700', width: 44 },
   content: { flex: 1 },
-  name: { fontSize: 16, fontWeight: '600', color: '#202542' },
-  meta: { fontSize: 12, color: '#737991', marginTop: 6 },
+  name: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: theme.text },
+  meta: { fontSize: 14, lineHeight: 20, color: theme.muted, marginTop: 6 },
+  badge: {
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  mastered: { backgroundColor: theme.primarySoft, color: theme.primary },
+  review: { backgroundColor: '#FFF1E7', color: '#8A4815' },
   play: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     marginLeft: 10,
     borderRadius: 22,
     backgroundColor: '#E6E8FF',

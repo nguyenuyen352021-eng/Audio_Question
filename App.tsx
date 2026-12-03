@@ -1,10 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
   FlatList,
-  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -26,9 +32,17 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import FormScreen from './FormScreen';
+import PlaybackSettings from './PlaybackSettings';
+import EmptyState from './EmptyState';
+import BottomNavigation from './BottomNavigation';
+import { theme, interactiveStyle } from './theme';
 import FolderRow from './FolderRow';
 
 import {
+  MARKING_LABELS,
+  type MarkingStatus,
+  type PlaybackBreakMode,
   LIBRARY_KEY,
   LEGACY_KEY,
   localDay,
@@ -46,6 +60,11 @@ function AudioQuestions() {
   const [tab, setTab] = useState<'today' | 'folders'>('today');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [revealedFolderId, setRevealedFolderId] = useState<string | null>(null);
+  const [editingAudioId, setEditingAudioId] = useState<string | null>(null);
+  const [audioName, setAudioName] = useState('');
+  const [folderError, setFolderError] = useState('');
+  const [audioError, setAudioError] = useState('');
+  const [destinationError, setDestinationError] = useState('');
   const [folderModal, setFolderModal] = useState(false);
   const [folderName, setFolderName] = useState('');
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
@@ -63,6 +82,14 @@ function AudioQuestions() {
       ? [{ id: '__unfiled__', name: 'Chưa phân loại' }]
       : []),
   ];
+  const folderCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const audio of library.audios) {
+      const id = audio.folderId ?? '__unfiled__';
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [library.audios]);
   const selectedFolder = folders.find(folder => folder.id === selectedFolderId);
   const showingFolders = tab === 'folders' && selectedFolderId === null;
   const audios =
@@ -73,6 +100,15 @@ function AudioQuestions() {
             audio.folderId ===
             (selectedFolderId === '__unfiled__' ? null : selectedFolderId),
         );
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  const mounted = useRef(true);
+  const [playbackBreakMode, setPlaybackBreakMode] =
+    useState<PlaybackBreakMode>('time_based');
+  const [markingAudio, setMarkingAudio] = useState<AudioQuestion | null>(null);
+  const markCurrent = useRef<((status: MarkingStatus) => Promise<void>) | null>(
+    null,
+  );
   const [playMode, setPlayMode] = useState<'all' | 'single'>('all');
   const [pending, setPending] = useState<DocumentPickerResponse[]>([]);
   const [busy, setBusy] = useState(true);
@@ -107,18 +143,21 @@ function AudioQuestions() {
       waitTimer.current = null;
     }
     setRemaining(null);
+    markCurrent.current = null;
+    setMarkingAudio(null);
     player.current?.release();
     player.current = null;
     setCurrent(null);
   }, []);
 
   useEffect(() => {
-    let mounted = true;
+    let active = true;
+    mounted.current = true;
     async function load() {
       const raw = await AsyncStorage.getItem(LIBRARY_KEY);
       if (raw !== null) {
         const restored = parseLibrary(raw);
-        if (mounted) {
+        if (active) {
           setLibrary(restored);
         }
         return;
@@ -127,7 +166,7 @@ function AudioQuestions() {
       if (legacy !== null) {
         const migrated = migrateLegacy(legacy, localDay());
         await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(migrated));
-        if (mounted) {
+        if (active) {
           setLibrary(migrated);
         }
       }
@@ -135,7 +174,7 @@ function AudioQuestions() {
     const dateTimer = setInterval(() => setToday(localDay()), 60000);
     load()
       .catch(() => {
-        if (mounted) {
+        if (active) {
           setLoadFailed(true);
           Alert.alert(
             'Không thể tải danh sách',
@@ -144,12 +183,14 @@ function AudioQuestions() {
         }
       })
       .finally(() => {
-        if (mounted) {
+        if (active) {
           setBusy(false);
         }
       });
     return () => {
-      mounted = false;
+      active = false;
+      mounted.current = false;
+      markCurrent.current = null;
       clearInterval(dateTimer);
       generation.current += 1;
       if (waitTimer.current !== null) {
@@ -216,7 +257,7 @@ function AudioQuestions() {
 
   async function commitAudioChange(next: AudioLibrary) {
     if (operation.current || loadFailed) {
-      return;
+      return false;
     }
     operation.current = true;
     setBusy(true);
@@ -230,14 +271,44 @@ function AudioQuestions() {
       setRevealedId(null);
       setDestinationModal(false);
       setNewFolderName('');
+      return true;
     } catch {
       Alert.alert(
         'Không thể cập nhật audio',
         'Thay đổi chưa được lưu. Vui lòng thử lại.',
       );
+      return false;
     } finally {
       operation.current = false;
       setBusy(false);
+    }
+  }
+
+  async function renameAudio() {
+    const name = audioName.trim();
+    if (!name) {
+      setAudioError('Nhập tên audio trước khi lưu.');
+      Alert.alert('Chưa có tên audio', 'Vui lòng nhập tên audio.');
+      return;
+    }
+    if (
+      !editingAudioId ||
+      !library.audios.some(audio => audio.id === editingAudioId)
+    ) {
+      return;
+    }
+    const saved = await commitAudioChange({
+      ...library,
+      audios: library.audios.map(audio =>
+        audio.id === editingAudioId ? { ...audio, name } : audio,
+      ),
+    });
+    if (!saved) {
+      setAudioError('Chưa lưu được tên audio. Vui lòng thử lại.');
+    }
+    if (saved) {
+      setEditingAudioId(null);
+      setAudioName('');
     }
   }
 
@@ -269,6 +340,7 @@ function AudioQuestions() {
     }
     const name = newFolderName.trim();
     if (!name) {
+      setDestinationError('Nhập tên thư mục mới hoặc chọn thư mục bên dưới.');
       Alert.alert('Chưa có tên thư mục', 'Vui lòng nhập tên thư mục mới.');
       return;
     }
@@ -277,6 +349,9 @@ function AudioQuestions() {
         folder => folder.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
       )
     ) {
+      setDestinationError(
+        'Tên đã tồn tại. Chọn thư mục có sẵn hoặc nhập tên khác.',
+      );
       Alert.alert(
         'Tên thư mục đã tồn tại',
         'Chọn thư mục có sẵn hoặc nhập tên khác.',
@@ -299,6 +374,7 @@ function AudioQuestions() {
 
   function openFolderEditor(folderId: string | null = null) {
     setRevealedFolderId(null);
+    setFolderError('');
     setEditingFolderId(folderId);
     setFolderName(
       library.folders.find(folder => folder.id === folderId)?.name ?? '',
@@ -356,6 +432,7 @@ function AudioQuestions() {
   async function createFolder() {
     const name = folderName.trim();
     if (!name) {
+      setFolderError('Nhập tên thư mục trước khi lưu.');
       Alert.alert('Chưa có tên thư mục', 'Vui lòng nhập tên thư mục.');
       return;
     }
@@ -366,6 +443,7 @@ function AudioQuestions() {
           folder.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
       )
     ) {
+      setFolderError('Tên đã tồn tại. Hãy chọn tên thư mục khác.');
       Alert.alert('Tên thư mục đã tồn tại', 'Vui lòng chọn tên khác.');
       return;
     }
@@ -395,6 +473,7 @@ function AudioQuestions() {
       setFolderName('');
       changePage('folders', folder.id);
     } catch {
+      setFolderError('Chưa lưu được thư mục. Vui lòng thử lại.');
       Alert.alert('Không thể lưu thư mục', 'Vui lòng thử lại.');
     } finally {
       operation.current = false;
@@ -497,11 +576,25 @@ function AudioQuestions() {
     }
   }
 
-  function playQueue(queue: AudioQuestion[], mode: 'all' | 'single') {
-    if (!queue.length || loadFailed) {
+  function changeBreakMode(next: PlaybackBreakMode) {
+    if (next === playbackBreakMode) {
       return;
     }
-    if (queue.length > 1 && gap === 'custom' && !validCustomGap) {
+    stop();
+    setFinished(false);
+    setPlaybackBreakMode(next);
+  }
+
+  function playQueue(queue: AudioQuestion[], mode: 'all' | 'single') {
+    if (!queue.length || loadFailed || operation.current) {
+      return;
+    }
+    if (
+      playbackBreakMode !== 'marking_based' &&
+      (queue.length > 1 || playbackBreakMode === 'hybrid') &&
+      gap === 'custom' &&
+      !validCustomGap
+    ) {
       Alert.alert(
         'Thời gian chưa hợp lệ',
         'Nhập thời gian lớn hơn 0 và không quá 24 giờ.',
@@ -512,11 +605,15 @@ function AudioQuestions() {
     setPlayMode(mode);
     setFinished(false);
     Sound.setCategory('Playback');
-    const token = ++generation.current;
     const playNext = (index: number) => {
-      if (generation.current !== token) {
-        return;
+      const token = ++generation.current;
+      if (waitTimer.current !== null) {
+        clearInterval(waitTimer.current);
+        waitTimer.current = null;
       }
+      markCurrent.current = null;
+      setMarkingAudio(null);
+      setRemaining(null);
       if (index === queue.length) {
         player.current = null;
         setCurrent(null);
@@ -524,12 +621,117 @@ function AudioQuestions() {
         return;
       }
       const audio = queue[index];
+      let advancing = false;
+      let completed = false;
+      let markingAvailable = false;
       setCurrent({ id: audio.id, index, total: queue.length });
+      const markAndAdvance = async (status: MarkingStatus) => {
+        if (
+          generation.current !== token ||
+          advancing ||
+          !markingAvailable ||
+          operation.current ||
+          (status !== 'mastered' && status !== 'review_again')
+        ) {
+          return;
+        }
+        advancing = true;
+        completed = true;
+        operation.current = true;
+        setBusy(true);
+        if (waitTimer.current !== null) {
+          clearInterval(waitTimer.current);
+          waitTimer.current = null;
+        }
+        setRemaining(null);
+        player.current?.release();
+        player.current = null;
+        const next = {
+          ...libraryRef.current,
+          audios: libraryRef.current.audios.map(item =>
+            item.id === audio.id ? { ...item, markingStatus: status } : item,
+          ),
+        };
+        let saved = false;
+        try {
+          await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+          libraryRef.current = next;
+          if (mounted.current) {
+            setLibrary(next);
+          }
+          saved = true;
+        } catch {
+          if (generation.current === token && mounted.current) {
+            setMarkingAudio(audio);
+            Alert.alert(
+              'Không thể lưu đánh dấu',
+              'Vui lòng chọn lại để thử lưu.',
+            );
+          }
+        } finally {
+          operation.current = false;
+          if (mounted.current) {
+            setBusy(false);
+          }
+        }
+        if (generation.current !== token || !mounted.current) {
+          return;
+        }
+        if (saved) {
+          playNext(index + 1);
+        } else {
+          advancing = false;
+        }
+      };
+      const waitForNext = () => {
+        if (playbackBreakMode === 'marking_based') {
+          markCurrent.current = markAndAdvance;
+          setMarkingAudio(audio);
+          return;
+        }
+        if (playbackBreakMode === 'hybrid') {
+          setMarkingAudio(audio);
+        }
+        const advance = () => {
+          if (playbackBreakMode === 'hybrid') {
+            return markAndAdvance('review_again');
+          } else {
+            playNext(index + 1);
+          }
+        };
+        // Time-only playback retains its existing behavior for the final question.
+        if (playbackBreakMode === 'time_based' && index + 1 === queue.length) {
+          advance();
+          return;
+        }
+        if (gapSeconds === 0) {
+          advance();
+          return;
+        }
+        const deadline = Date.now() + gapSeconds * 1000;
+        setRemaining(Math.ceil(gapSeconds));
+        waitTimer.current = setInterval(() => {
+          if (generation.current !== token || advancing) {
+            return;
+          }
+          const secondsLeft = Math.max(
+            0,
+            Math.ceil((deadline - Date.now()) / 1000),
+          );
+          setRemaining(secondsLeft);
+          if (secondsLeft === 0) {
+            clearInterval(waitTimer.current!);
+            waitTimer.current = null;
+            setRemaining(null);
+            advance();
+          }
+        }, 250);
+      };
       const sound = new Sound(
         playbackUri(audio, Platform.OS, Sound.DOCUMENT),
         '',
         error => {
-          if (generation.current !== token) {
+          if (generation.current !== token || advancing) {
             sound.release();
             return;
           }
@@ -541,10 +743,15 @@ function AudioQuestions() {
             );
             return;
           }
+          markingAvailable = true;
+          if (playbackBreakMode === 'hybrid') {
+            markCurrent.current = markAndAdvance;
+          }
           sound.play(success => {
-            if (generation.current !== token) {
+            if (generation.current !== token || advancing || completed) {
               return;
             }
+            completed = true;
             sound.release();
             player.current = null;
             if (!success) {
@@ -555,34 +762,37 @@ function AudioQuestions() {
               );
               return;
             }
-            if (index + 1 === queue.length || gapSeconds === 0) {
-              playNext(index + 1);
-              return;
-            }
-            const deadline = Date.now() + gapSeconds * 1000;
-            setRemaining(Math.ceil(gapSeconds));
-            waitTimer.current = setInterval(() => {
-              if (generation.current !== token) {
-                return;
-              }
-              const secondsLeft = Math.max(
-                0,
-                Math.ceil((deadline - Date.now()) / 1000),
-              );
-              setRemaining(secondsLeft);
-              if (secondsLeft === 0) {
-                clearInterval(waitTimer.current!);
-                waitTimer.current = null;
-                setRemaining(null);
-                playNext(index + 1);
-              }
-            }, 250);
+            waitForNext();
           });
         },
       );
       player.current = sound;
     };
     playNext(0);
+  }
+
+  function markingButtons(horizontal = false) {
+    return (Object.keys(MARKING_LABELS) as MarkingStatus[]).map(status => (
+      <Pressable
+        key={status}
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={() => markCurrent.current?.(status)}
+        style={interactiveStyle([
+          status === 'mastered' ? styles.primary : styles.secondary,
+          horizontal && styles.grow,
+          busy && styles.disabled,
+        ])}
+      >
+        <Text
+          style={
+            status === 'mastered' ? styles.primaryText : styles.secondaryText
+          }
+        >
+          {MARKING_LABELS[status]}
+        </Text>
+      </Pressable>
+    ));
   }
 
   return (
@@ -595,7 +805,7 @@ function AudioQuestions() {
             accessibilityLabel="Quay lại danh sách thư mục"
             disabled={busy}
             onPress={() => changePage('folders')}
-            style={styles.backButton}
+            style={interactiveStyle(styles.backButton)}
           >
             <Text style={styles.secondaryText}>‹ Thư mục</Text>
           </Pressable>
@@ -610,40 +820,14 @@ function AudioQuestions() {
         <>
           <View style={styles.header}>
             <Text style={styles.eyebrow}>BỘ SƯU TẬP CỦA BẠN</Text>
-            <Text style={styles.title}>Audio Question</Text>
-            <Text style={styles.subtitle}>
-              Thêm câu hỏi, lắng nghe lần lượt.
+            <Text accessibilityRole="header" style={styles.title}>
+              {tab === 'today' ? 'Câu hỏi hôm nay' : 'Thư viện audio'}
             </Text>
-          </View>
-          <View style={styles.tabs}>
-            {(
-              [
-                { id: 'today', label: 'Câu hỏi hôm nay' },
-                { id: 'folders', label: 'Thư mục' },
-              ] as const
-            ).map(item => (
-              <Pressable
-                key={item.id}
-                accessibilityRole="tab"
-                accessibilityLabel={item.label}
-                accessibilityState={{
-                  selected: tab === item.id,
-                  disabled: busy,
-                }}
-                disabled={busy}
-                onPress={() => changePage(item.id)}
-                style={[styles.tab, tab === item.id && styles.selectedChip]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    tab === item.id && styles.selectedChipText,
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            ))}
+            <Text style={styles.subtitle}>
+              {tab === 'today'
+                ? 'Mỗi câu hỏi, một bước tiến bộ.'
+                : 'Sắp xếp audio theo cách học của bạn.'}
+            </Text>
           </View>
         </>
       )}
@@ -657,34 +841,26 @@ function AudioQuestions() {
         <>
           <View style={styles.folderHeader}>
             <Text style={styles.fileName}>{folders.length} thư mục</Text>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy || loadFailed}
-              onPress={() => openFolderEditor()}
-              style={styles.chip}
-            >
-              <Text style={styles.secondaryText}>+ Tạo thư mục</Text>
-            </Pressable>
+            <Text style={styles.fileMeta}>Vuốt trái để thao tác</Text>
           </View>
           <FlatList
+            style={styles.flex}
             data={folders}
             keyExtractor={item => item.id}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={
+              folders.length ? styles.list : styles.emptyList
+            }
             ListEmptyComponent={
-              <Text style={styles.hint}>
-                Chưa có thư mục. Tạo thư mục để nhóm các audio của bạn.
-              </Text>
+              <EmptyState
+                icon="▣"
+                title="Thư viện của bạn"
+                description="Tạo thư mục đầu tiên để nhóm các câu hỏi theo chủ đề."
+              />
             }
             renderItem={({ item }) => (
               <FolderRow
                 folder={item}
-                count={
-                  library.audios.filter(
-                    audio =>
-                      audio.folderId ===
-                      (item.id === '__unfiled__' ? null : item.id),
-                  ).length
-                }
+                count={folderCounts.get(item.id) ?? 0}
                 revealed={revealedFolderId === item.id}
                 disabled={busy || loadFailed}
                 onReveal={open => setRevealedFolderId(open ? item.id : null)}
@@ -698,6 +874,16 @@ function AudioQuestions() {
               />
             )}
           />
+          <View style={styles.footer}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || loadFailed}
+              onPress={() => openFolderEditor()}
+              style={interactiveStyle(styles.primary)}
+            >
+              <Text style={styles.primaryText}>+ Tạo thư mục</Text>
+            </Pressable>
+          </View>
         </>
       ) : (
         <>
@@ -712,6 +898,7 @@ function AudioQuestions() {
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy}
+                  style={interactiveStyle(styles.textButton)}
                   onPress={() =>
                     setSelectedIds(
                       selectedIds.length === audios.length
@@ -730,6 +917,7 @@ function AudioQuestions() {
               <Pressable
                 accessibilityRole="button"
                 disabled={busy || loadFailed}
+                style={interactiveStyle(styles.textButton)}
                 onPress={() => {
                   if (selecting) {
                     setSelecting(false);
@@ -746,140 +934,41 @@ function AudioQuestions() {
             </View>
           )}
           <FlatList
+            style={styles.flex}
             data={audios}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             keyExtractor={item => item.id}
             ListHeaderComponent={
               audios.length && !selecting ? (
-                <View style={styles.gapCard}>
-                  <Text style={styles.fileName}>Thời gian ngắt quãng</Text>
-                  <Text style={styles.gapHint}>
-                    Nghỉ sau mỗi audio trước khi phát câu tiếp theo.
-                  </Text>
-                  <View style={styles.choices}>
-                    {(
-                      [
-                        { label: 'Không nghỉ', value: 0 },
-                        { label: '30 giây', value: 30 },
-                        { label: '1 phút', value: 60 },
-                        { label: '2 phút', value: 120 },
-                        { label: 'Tự nhập', value: 'custom' },
-                      ] as const
-                    ).map(option => (
-                      <Pressable
-                        key={option.value}
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          selected: gap === option.value,
-                          disabled: current !== null,
-                        }}
-                        disabled={current !== null}
-                        onPress={() => setGap(option.value)}
-                        style={[
-                          styles.chip,
-                          gap === option.value && styles.selectedChip,
-                          current !== null && styles.disabled,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            gap === option.value && styles.selectedChipText,
-                          ]}
-                        >
-                          {option.label}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  {gap === 'custom' && (
-                    <>
-                      <View style={styles.customRow}>
-                        <TextInput
-                          accessibilityLabel="Thời gian ngắt quãng tự nhập"
-                          value={customGap}
-                          onChangeText={setCustomGap}
-                          editable={current === null}
-                          keyboardType="decimal-pad"
-                          placeholder="Nhập thời gian"
-                          placeholderTextColor="#737991"
-                          maxLength={10}
-                          style={styles.gapInput}
-                          onSubmitEditing={Keyboard.dismiss}
-                        />
-                        {(
-                          [
-                            { label: 'Giây', value: 'seconds' },
-                            { label: 'Phút', value: 'minutes' },
-                          ] as const
-                        ).map(unit => (
-                          <Pressable
-                            key={unit.value}
-                            accessibilityRole="button"
-                            accessibilityState={{
-                              selected: gapUnit === unit.value,
-                              disabled: current !== null,
-                            }}
-                            disabled={current !== null}
-                            onPress={() => setGapUnit(unit.value)}
-                            style={[
-                              styles.chip,
-                              gapUnit === unit.value && styles.selectedChip,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.chipText,
-                                gapUnit === unit.value &&
-                                  styles.selectedChipText,
-                              ]}
-                            >
-                              {unit.label}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={Keyboard.dismiss}
-                        style={styles.doneButton}
-                      >
-                        <Text style={styles.secondaryText}>Xong</Text>
-                      </Pressable>
-                      {!validCustomGap && (
-                        <Text style={styles.validation}>
-                          Nhập thời gian lớn hơn 0, tối đa 24 giờ.
-                        </Text>
-                      )}
-                    </>
-                  )}
-                </View>
+                <PlaybackSettings
+                  playbackBreakMode={playbackBreakMode}
+                  changeBreakMode={changeBreakMode}
+                  gap={gap}
+                  setGap={setGap}
+                  customGap={customGap}
+                  setCustomGap={setCustomGap}
+                  gapUnit={gapUnit}
+                  setGapUnit={setGapUnit}
+                  customSeconds={customSeconds}
+                  validCustomGap={validCustomGap}
+                  disabled={current !== null}
+                />
               ) : undefined
             }
             contentContainerStyle={
               audios.length ? styles.list : styles.emptyList
             }
             ListEmptyComponent={
-              <View style={styles.empty}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Thêm audio MP3"
-                  disabled={busy || loadFailed}
-                  onPress={chooseFiles}
-                  style={[styles.addCircle, busy && styles.disabled]}
-                >
-                  <Text style={styles.plus}>+</Text>
-                </Pressable>
-                <Text style={styles.emptyTitle}>
-                  {tab === 'today'
-                    ? 'Thêm câu hỏi hôm nay'
-                    : 'Thêm audio vào thư mục'}
-                </Text>
-                <Text style={styles.hint}>
-                  Chạm dấu cộng để chọn các tệp MP3 trên máy
-                </Text>
-              </View>
+              <EmptyState
+                icon="♫"
+                title={
+                  tab === 'today'
+                    ? 'Sẵn sàng cho câu hỏi mới'
+                    : 'Thư mục đang trống'
+                }
+                description="Chọn tệp MP3 trên máy để bắt đầu luyện nghe."
+              />
             }
             renderItem={({ item, index }) => (
               <AudioRow
@@ -897,6 +986,12 @@ function AudioQuestions() {
                 onPlay={() =>
                   current?.id === item.id ? stop() : playQueue([item], 'single')
                 }
+                onEdit={() => {
+                  setRevealedId(null);
+                  setAudioError('');
+                  setEditingAudioId(item.id);
+                  setAudioName(item.name);
+                }}
                 onDelete={() => deleteAudios([item.id])}
               />
             )}
@@ -908,12 +1003,13 @@ function AudioQuestions() {
                 disabled={busy || !selectedIds.length}
                 onPress={() => {
                   setNewFolderName('');
+                  setDestinationError('');
                   setDestinationModal(true);
                 }}
-                style={[
+                style={interactiveStyle([
                   styles.primary,
                   (busy || !selectedIds.length) && styles.disabled,
-                ]}
+                ])}
               >
                 <Text style={styles.primaryText}>Thêm vào thư mục</Text>
               </Pressable>
@@ -921,17 +1017,22 @@ function AudioQuestions() {
                 accessibilityRole="button"
                 disabled={busy || !selectedIds.length}
                 onPress={() => deleteAudios(selectedIds)}
-                style={[
+                style={interactiveStyle([
                   styles.deleteAction,
                   (busy || !selectedIds.length) && styles.disabled,
-                ]}
+                ])}
               >
                 <Text style={styles.deleteActionText}>Xóa đã chọn</Text>
               </Pressable>
             </View>
           ) : (
-            !!audios.length && (
-              <View style={styles.footer}>
+            <View style={styles.footer}>
+              {current !== null &&
+                playbackBreakMode === 'hybrid' &&
+                markingAudio === null && (
+                  <View style={styles.actionRow}>{markingButtons(true)}</View>
+                )}
+              {!!audios.length && (
                 <Text accessibilityLiveRegion="polite" style={styles.hint}>
                   {remaining !== null
                     ? `Nghỉ ${remaining} giây · Tiếp theo: câu ${
@@ -945,34 +1046,150 @@ function AudioQuestions() {
                       : 'Đã phát hết danh sách'
                     : `${audios.length} audio · Phát theo thứ tự danh sách`}
                 </Text>
+              )}
+              <View style={styles.actionRow}>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    audios.length ? 'Thêm audio' : 'Thêm audio MP3'
+                  }
                   disabled={busy || loadFailed || current !== null}
                   onPress={chooseFiles}
-                  style={[
-                    styles.secondary,
+                  style={interactiveStyle([
+                    audios.length ? styles.secondary : styles.primary,
+                    styles.grow,
                     (busy || current !== null) && styles.disabled,
-                  ]}
+                  ])}
                 >
-                  <Text style={styles.secondaryText}>+ Thêm audio</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={
-                    current === null ? () => playQueue(audios, 'all') : stop
-                  }
-                  style={[styles.primary, busy && styles.disabled]}
-                >
-                  <Text style={styles.primaryText}>
-                    {current === null ? '▶  Phát tất cả' : '■  Dừng phát'}
+                  <Text
+                    style={
+                      audios.length ? styles.secondaryText : styles.primaryText
+                    }
+                  >
+                    + Thêm audio
                   </Text>
                 </Pressable>
+                {!!audios.length && (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={
+                      current === null ? () => playQueue(audios, 'all') : stop
+                    }
+                    style={interactiveStyle([
+                      styles.primary,
+                      styles.grow,
+                      busy && styles.disabled,
+                    ])}
+                  >
+                    <Text style={styles.primaryText}>
+                      {current === null ? '▶  Phát tất cả' : '■  Dừng phát'}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
-            )
+            </View>
           )}
         </>
       )}
+      <BottomNavigation
+        selected={tab}
+        disabled={busy}
+        onNavigate={changePage}
+      />
+      <Modal
+        visible={markingAudio !== null}
+        animationType="slide"
+        onRequestClose={stop}
+      >
+        <FormScreen
+          title="Đánh dấu câu hỏi"
+          subtitle={markingAudio?.name}
+          actions={
+            <>
+              {markingButtons()}
+              <Pressable
+                accessibilityRole="button"
+                onPress={stop}
+                style={interactiveStyle(styles.secondary)}
+              >
+                <Text style={styles.secondaryText}>Dừng phát</Text>
+              </Pressable>
+            </>
+          }
+        >
+          <View style={styles.reviewCard}>
+            <Text style={styles.reviewIcon}>✓</Text>
+            <Text style={styles.emptyTitle}>Bạn nhớ câu này chứ?</Text>
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              {playbackBreakMode === 'hybrid' && remaining !== null
+                ? `Còn ${remaining} giây · Hết giờ sẽ đánh dấu Học lại`
+                : 'Chọn mức độ để tiếp tục.'}
+            </Text>
+          </View>
+        </FormScreen>
+      </Modal>
+      <Modal
+        visible={editingAudioId !== null}
+        animationType="slide"
+        onRequestClose={() => {
+          if (!busy) {
+            setEditingAudioId(null);
+          }
+        }}
+      >
+        <FormScreen
+          title="Sửa tên audio"
+          subtitle="Tên hiển thị giúp bạn nhận ra câu hỏi dễ hơn."
+          actions={
+            <>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || loadFailed}
+                onPress={renameAudio}
+                style={interactiveStyle([
+                  styles.primary,
+                  busy && styles.disabled,
+                ])}
+              >
+                <Text style={styles.primaryText}>
+                  {busy ? 'Đang lưu…' : 'Lưu tên audio'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => setEditingAudioId(null)}
+                style={interactiveStyle(styles.doneButton)}
+              >
+                <Text style={styles.secondaryText}>Hủy</Text>
+              </Pressable>
+            </>
+          }
+        >
+          <Text style={styles.fieldLabel}>Tên audio</Text>
+          <TextInput
+            accessibilityLabel="Tên audio"
+            value={audioName}
+            onChangeText={value => {
+              setAudioName(value);
+              setAudioError('');
+            }}
+            editable={!busy}
+            maxLength={255}
+            autoFocus
+            accessibilityHint={audioError || 'Nhập tên hiển thị cho audio'}
+            style={[styles.folderInput, !!audioError && styles.invalidInput]}
+            returnKeyType="done"
+            onSubmitEditing={renameAudio}
+          />
+          {!!audioError && (
+            <Text accessibilityRole="alert" style={styles.validation}>
+              {audioError}
+            </Text>
+          )}
+        </FormScreen>
+      </Modal>
       <Modal
         visible={destinationModal}
         animationType="slide"
@@ -983,75 +1200,99 @@ function AudioQuestions() {
         }}
       >
         <SafeAreaView style={styles.screen}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Thêm vào thư mục</Text>
-            <Text style={styles.subtitle}>
-              Đưa {selectedIds.length} audio vào thư mục bạn chọn.
-            </Text>
-          </View>
-          <FlatList
-            data={library.folders}
-            keyExtractor={item => item.id}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            contentContainerStyle={styles.list}
-            ListHeaderComponent={
-              <View style={styles.gapCard}>
-                <Text style={styles.fileName}>Tạo thư mục mới</Text>
-                <TextInput
-                  accessibilityLabel="Tên thư mục mới cho audio đã chọn"
-                  placeholder="Nhập tên thư mục"
-                  placeholderTextColor="#737991"
-                  value={newFolderName}
-                  onChangeText={setNewFolderName}
-                  editable={!busy}
-                  maxLength={80}
-                  style={styles.folderInput}
-                  returnKeyType="done"
-                  onSubmitEditing={() => putInFolder()}
-                />
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <View style={styles.header}>
+              <Text style={styles.title}>Thêm vào thư mục</Text>
+              <Text style={styles.subtitle}>
+                Đưa {selectedIds.length} audio vào thư mục bạn chọn.
+              </Text>
+            </View>
+            <FlatList
+              style={styles.flex}
+              data={library.folders}
+              keyExtractor={item => item.id}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={styles.list}
+              ListHeaderComponent={
+                <View style={styles.gapCard}>
+                  <Text style={styles.fileName}>Tạo thư mục mới</Text>
+                  <Text style={styles.fieldLabel}>Tên thư mục</Text>
+                  <TextInput
+                    accessibilityLabel="Tên thư mục mới cho audio đã chọn"
+                    placeholder="Nhập tên thư mục"
+                    placeholderTextColor={theme.muted}
+                    value={newFolderName}
+                    onChangeText={value => {
+                      setNewFolderName(value);
+                      setDestinationError('');
+                    }}
+                    editable={!busy}
+                    maxLength={80}
+                    accessibilityHint={
+                      destinationError || 'Nhập tên thư mục mới'
+                    }
+                    style={[
+                      styles.folderInput,
+                      !!destinationError && styles.invalidInput,
+                    ]}
+                    returnKeyType="done"
+                    onSubmitEditing={() => putInFolder()}
+                  />
+                  {!!destinationError && (
+                    <Text accessibilityRole="alert" style={styles.validation}>
+                      {destinationError}
+                    </Text>
+                  )}
+                  <Text style={styles.gapHint}>
+                    Hoặc chọn thư mục có sẵn bên dưới.
+                  </Text>
+                </View>
+              }
+              ListEmptyComponent={
+                <Text style={styles.hint}>
+                  Chưa có thư mục. Nhập tên ở trên để tạo mới.
+                </Text>
+              }
+              renderItem={({ item }) => (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={`Thêm vào thư mục ${item.name}`}
                   disabled={busy}
-                  onPress={() => putInFolder()}
-                  style={[styles.primary, busy && styles.disabled]}
+                  onPress={() => putInFolder(item.id)}
+                  style={interactiveStyle(styles.row)}
                 >
-                  <Text style={styles.primaryText}>Tạo thư mục và thêm</Text>
+                  <Text style={styles.number}>▣</Text>
+                  <Text style={styles.fileName}>{item.name}</Text>
                 </Pressable>
-                <Text style={styles.gapHint}>
-                  Hoặc chọn thư mục có sẵn bên dưới.
-                </Text>
-              </View>
-            }
-            ListEmptyComponent={
-              <Text style={styles.hint}>
-                Chưa có thư mục. Nhập tên ở trên để tạo mới.
-              </Text>
-            }
-            renderItem={({ item }) => (
+              )}
+            />
+            <View style={styles.footer}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Thêm vào thư mục ${item.name}`}
                 disabled={busy}
-                onPress={() => putInFolder(item.id)}
-                style={styles.row}
+                onPress={() => putInFolder()}
+                style={interactiveStyle([
+                  styles.primary,
+                  busy && styles.disabled,
+                ])}
               >
-                <Text style={styles.number}>▣</Text>
-                <Text style={styles.fileName}>{item.name}</Text>
+                <Text style={styles.primaryText}>Tạo thư mục và thêm</Text>
               </Pressable>
-            )}
-          />
-          <View style={styles.footer}>
-            {busy && <ActivityIndicator color="#5157DB" />}
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => setDestinationModal(false)}
-              style={styles.secondary}
-            >
-              <Text style={styles.secondaryText}>Hủy</Text>
-            </Pressable>
-          </View>
+              {busy && <ActivityIndicator color="#5157DB" />}
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => setDestinationModal(false)}
+                style={interactiveStyle(styles.secondary)}
+              >
+                <Text style={styles.secondaryText}>Hủy</Text>
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
       <Modal
@@ -1063,54 +1304,63 @@ function AudioQuestions() {
           }
         }}
       >
-        <SafeAreaView style={styles.screen}>
-          <View style={styles.header}>
-            <Text style={styles.title}>
-              {editingFolderId ? 'Sửa thư mục' : 'Tạo thư mục'}
+        <FormScreen
+          title={editingFolderId ? 'Sửa thư mục' : 'Tạo thư mục'}
+          subtitle="Đặt tên để nhóm các audio của bạn."
+          actions={
+            <>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || loadFailed}
+                onPress={createFolder}
+                style={interactiveStyle(styles.primary)}
+              >
+                <Text style={styles.primaryText}>
+                  {busy
+                    ? 'Đang lưu…'
+                    : editingFolderId
+                    ? 'Lưu thay đổi'
+                    : 'Tạo thư mục'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => {
+                  setFolderModal(false);
+                  setFolderName('');
+                }}
+                style={interactiveStyle(styles.doneButton)}
+              >
+                <Text style={styles.secondaryText}>Hủy</Text>
+              </Pressable>
+            </>
+          }
+        >
+          <Text style={styles.fieldLabel}>Tên thư mục</Text>
+          <TextInput
+            accessibilityLabel="Tên thư mục"
+            placeholder="Ví dụ: Luyện nghe"
+            placeholderTextColor={theme.muted}
+            value={folderName}
+            onChangeText={value => {
+              setFolderName(value);
+              setFolderError('');
+            }}
+            maxLength={80}
+            editable={!busy}
+            accessibilityHint={folderError || 'Nhập tên thư mục'}
+            style={[styles.folderInput, !!folderError && styles.invalidInput]}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={createFolder}
+          />
+          {!!folderError && (
+            <Text accessibilityRole="alert" style={styles.validation}>
+              {folderError}
             </Text>
-            <Text style={styles.subtitle}>
-              Đặt tên để nhóm các audio của bạn.
-            </Text>
-            <TextInput
-              accessibilityLabel="Tên thư mục"
-              placeholder="Ví dụ: Luyện nghe"
-              placeholderTextColor="#737991"
-              value={folderName}
-              onChangeText={setFolderName}
-              maxLength={80}
-              editable={!busy}
-              style={styles.folderInput}
-              autoFocus
-              returnKeyType="done"
-              onSubmitEditing={createFolder}
-            />
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy || loadFailed}
-              onPress={createFolder}
-              style={styles.primary}
-            >
-              <Text style={styles.primaryText}>
-                {busy
-                  ? 'Đang lưu…'
-                  : editingFolderId
-                  ? 'Lưu thay đổi'
-                  : 'Tạo thư mục'}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => {
-                setFolderModal(false);
-                setFolderName('');
-              }}
-              style={styles.doneButton}
-            >
-              <Text style={styles.secondaryText}>Hủy</Text>
-            </Pressable>
-          </View>
-        </SafeAreaView>
+          )}
+        </FormScreen>
       </Modal>
       <Modal
         visible={pending.length > 0}
@@ -1129,6 +1379,7 @@ function AudioQuestions() {
             </Text>
           </View>
           <FlatList
+            style={styles.flex}
             data={pending}
             keyExtractor={(item, index) => `${item.uri}-${index}`}
             contentContainerStyle={styles.list}
@@ -1144,7 +1395,10 @@ function AudioQuestions() {
               accessibilityRole="button"
               disabled={busy}
               onPress={saveFiles}
-              style={[styles.primary, busy && styles.disabled]}
+              style={interactiveStyle([
+                styles.primary,
+                busy && styles.disabled,
+              ])}
             >
               <Text style={styles.primaryText}>
                 {busy ? 'Đang lưu…' : 'Lưu'}
@@ -1154,7 +1408,7 @@ function AudioQuestions() {
               accessibilityRole="button"
               disabled={busy}
               onPress={() => setPending([])}
-              style={styles.secondary}
+              style={interactiveStyle(styles.secondary)}
             >
               <Text style={styles.secondaryText}>Hủy</Text>
             </Pressable>
@@ -1174,163 +1428,179 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7FC' },
-  header: { padding: 24, paddingBottom: 16 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  grow: { flexGrow: 1, flexBasis: 140 },
+  screen: { flex: 1, backgroundColor: theme.background },
+  flex: { flex: 1 },
+  header: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 16 },
   selectionBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 14,
-    gap: 12,
+    gap: 8,
   },
+  textButton: { minHeight: 48, paddingHorizontal: 8, alignItems: 'center' },
   deleteAction: {
-    padding: 16,
+    minHeight: 52,
+    padding: 14,
     borderRadius: 16,
     alignItems: 'center',
     backgroundColor: '#FBE9EC',
   },
-  deleteActionText: { color: '#B52F40', fontWeight: '700', fontSize: 16 },
-  tabs: {
-    flexDirection: 'row',
-    marginHorizontal: 20,
-    padding: 4,
-    backgroundColor: '#E6E8F2',
-    borderRadius: 16,
-    marginBottom: 8,
-  },
-  tab: { flex: 1, paddingVertical: 13, alignItems: 'center', borderRadius: 12 },
+  deleteActionText: { color: theme.danger, fontWeight: '700', fontSize: 16 },
   folderHeader: {
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingVertical: 8,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 8,
   },
   backButton: {
     alignSelf: 'flex-start',
-    paddingVertical: 10,
+    minHeight: 48,
     paddingRight: 16,
-    marginBottom: 12,
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   folderInput: {
-    marginVertical: 24,
-    padding: 15,
+    minHeight: 56,
+    marginTop: 8,
+    marginBottom: 4,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#D6D9EE',
-    borderRadius: 12,
-    color: '#202542',
+    borderColor: theme.border,
+    borderRadius: 14,
+    backgroundColor: theme.surface,
+    color: theme.text,
     fontSize: 16,
   },
-  eyebrow: {
-    fontSize: 11,
-    letterSpacing: 2,
-    fontWeight: '700',
-    color: '#777D99',
-    marginBottom: 10,
+  fieldLabel: {
+    color: theme.text,
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 8,
   },
-  title: { fontSize: 30, fontWeight: '800', color: '#202542' },
-  subtitle: { fontSize: 15, color: '#737991', marginTop: 8 },
+  eyebrow: {
+    fontSize: 12,
+    letterSpacing: 1.5,
+    fontWeight: '700',
+    color: theme.muted,
+    marginBottom: 8,
+  },
+  title: { fontSize: 28, lineHeight: 36, fontWeight: '800', color: theme.text },
+  subtitle: {
+    fontSize: 16,
+    lineHeight: 24,
+    color: theme.muted,
+    marginTop: 6,
+    maxWidth: 420,
+  },
   emptyList: { flexGrow: 1, justifyContent: 'center', padding: 24 },
-  empty: { alignItems: 'center', paddingBottom: 70 },
-  addCircle: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: '#E6E8FF',
+  emptyTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: theme.text,
+    marginTop: 12,
+    textAlign: 'center',
+  },
+  hint: {
+    fontSize: 14,
+    color: theme.muted,
+    textAlign: 'center',
+    lineHeight: 21,
+    maxWidth: 420,
+    alignSelf: 'center',
+  },
+  list: { paddingHorizontal: 20, paddingVertical: 12, gap: 12 },
+  row: {
+    minHeight: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: '#E9ECF5',
+    gap: 8,
+  },
+  number: { color: theme.primary, fontSize: 20, fontWeight: '700', width: 36 },
+  fileName: {
+    fontSize: 16,
+    lineHeight: 23,
+    fontWeight: '600',
+    color: theme.text,
+    flexShrink: 1,
+  },
+  fileMeta: { fontSize: 14, lineHeight: 20, color: theme.muted, marginTop: 4 },
+  gapCard: {
+    backgroundColor: theme.surface,
+    padding: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E9ECF5',
+    marginBottom: 4,
+    gap: 8,
+  },
+  gapHint: { fontSize: 14, color: theme.muted, marginTop: 8, lineHeight: 22 },
+  doneButton: {
+    minHeight: 48,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  plus: { fontSize: 60, fontWeight: '300', color: '#5157DB', lineHeight: 72 },
-  emptyTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#202542',
-    marginTop: 24,
+  invalidInput: { borderColor: theme.danger },
+  validation: { color: '#A44240', fontSize: 14, lineHeight: 22, marginTop: 4 },
+  footer: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    gap: 8,
+    backgroundColor: theme.surface,
+    borderTopWidth: 1,
+    borderColor: theme.border,
   },
-  hint: {
-    fontSize: 13,
-    color: '#737991',
-    textAlign: 'center',
-    marginTop: 10,
-    lineHeight: 20,
-  },
-  list: { padding: 20, gap: 12 },
-  row: {
-    flexDirection: 'row',
+  primary: {
+    minHeight: 52,
+    backgroundColor: theme.primary,
+    borderRadius: 16,
+    padding: 14,
     alignItems: 'center',
-    padding: 18,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E9ECF5',
+    justifyContent: 'center',
   },
-  number: { color: '#5157DB', fontSize: 20, fontWeight: '700', width: 44 },
-  rowContent: { flex: 1 },
-  fileName: {
+  primaryText: {
+    color: theme.surface,
+    fontWeight: '700',
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+  },
+  secondary: {
+    minHeight: 52,
+    padding: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    borderColor: theme.border,
+    borderWidth: 1,
+    backgroundColor: theme.surface,
+  },
+  secondaryText: {
+    color: theme.primary,
     fontSize: 16,
     fontWeight: '600',
-    color: '#202542',
-    flexShrink: 1,
+    textAlign: 'center',
   },
-  fileMeta: { fontSize: 12, color: '#737991', marginTop: 6 },
-  gapCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 18,
-    borderRadius: 18,
-    marginBottom: 16,
-  },
-  gapHint: { fontSize: 13, color: '#737991', marginTop: 6, lineHeight: 20 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#F0F2F8',
-    borderWidth: 1,
-    borderColor: '#E0E3EE',
-  },
-  selectedChip: { backgroundColor: '#5157DB', borderColor: '#5157DB' },
-  chipText: { fontSize: 14, color: '#515774', fontWeight: '600' },
-  selectedChipText: { color: '#FFFFFF' },
-  customRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 14,
-  },
-  gapInput: {
-    flex: 1,
-    minWidth: 80,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#D6D9EE',
-    borderRadius: 12,
-    color: '#202542',
-    fontSize: 16,
-  },
-  doneButton: {
-    alignSelf: 'flex-end',
-    paddingVertical: 10,
-    paddingHorizontal: 4,
-  },
-  validation: { color: '#A44240', fontSize: 12, marginTop: 8 },
-  footer: { padding: 20, gap: 12 },
-  primary: {
-    backgroundColor: '#5157DB',
-    borderRadius: 16,
-    padding: 18,
+  reviewCard: {
+    padding: 24,
+    borderRadius: 24,
+    backgroundColor: theme.primarySoft,
+    gap: 16,
     alignItems: 'center',
   },
-  primaryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
-  secondary: {
-    padding: 15,
-    alignItems: 'center',
-    borderRadius: 16,
-    borderColor: '#D6D9EE',
-    borderWidth: 1,
-  },
-  secondaryText: { color: '#5157DB', fontSize: 16, fontWeight: '600' },
+  reviewIcon: { color: theme.primary, fontSize: 40, fontWeight: '700' },
   disabled: { opacity: 0.45 },
 });
