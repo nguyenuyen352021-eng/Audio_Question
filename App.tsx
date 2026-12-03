@@ -36,6 +36,8 @@ import FormScreen from './FormScreen';
 import PlaybackSettings from './PlaybackSettings';
 import EmptyState from './EmptyState';
 import BottomNavigation from './BottomNavigation';
+import FolderDetailScreen from './FolderDetailScreen';
+import FolderActionsModal from './FolderActionsModal';
 import { theme, interactiveStyle } from './theme';
 import FolderRow from './FolderRow';
 
@@ -59,6 +61,9 @@ function AudioQuestions() {
   });
   const [tab, setTab] = useState<'today' | 'folders'>('today');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [foldersSelecting, setFoldersSelecting] = useState(false);
+  const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
+  const [folderActionsVisible, setFolderActionsVisible] = useState(false);
   const [revealedFolderId, setRevealedFolderId] = useState<string | null>(null);
   const [editingAudioId, setEditingAudioId] = useState<string | null>(null);
   const [audioName, setAudioName] = useState('');
@@ -79,7 +84,7 @@ function AudioQuestions() {
     ...library.folders,
     ...(selectedFolderId === '__unfiled__' ||
     library.audios.some(audio => audio.folderId === null)
-      ? [{ id: '__unfiled__', name: 'Chưa phân loại' }]
+      ? [{ id: '__unfiled__', name: 'Câu hỏi hôm nay' }]
       : []),
   ];
   const folderCounts = useMemo(() => {
@@ -209,6 +214,9 @@ function AudioQuestions() {
       setSelectedIds([]);
       setRevealedId(null);
       setRevealedFolderId(null);
+      setFoldersSelecting(false);
+      setSelectedFolderIds([]);
+      setFolderActionsVisible(false);
       setTab(nextTab);
       setSelectedFolderId(folderId);
     },
@@ -216,13 +224,18 @@ function AudioQuestions() {
   );
 
   useEffect(() => {
-    if (selectedFolderId === null && !selecting) {
+    if (selectedFolderId === null && !selecting && !foldersSelecting) {
       return;
     }
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
         if (!busy) {
+          if (foldersSelecting) {
+            setFoldersSelecting(false);
+            setSelectedFolderIds([]);
+            return true;
+          }
           if (selecting) {
             setSelecting(false);
             setSelectedIds([]);
@@ -234,7 +247,7 @@ function AudioQuestions() {
       },
     );
     return () => subscription.remove();
-  }, [selectedFolderId, selecting, busy, changePage]);
+  }, [selectedFolderId, selecting, foldersSelecting, busy, changePage]);
 
   function selectAudio(id?: string) {
     if (busy || loadFailed) {
@@ -396,23 +409,65 @@ function AudioQuestions() {
         {
           text: 'Xóa',
           style: 'destructive',
-          onPress: () => deleteFolder(folderId),
+          onPress: () => deleteFolders([folderId]),
         },
       ],
     );
   }
 
-  async function deleteFolder(folderId: string) {
+  function startFolderSelection(all = false) {
+    if (busy || loadFailed) {
+      return;
+    }
+    setRevealedFolderId(null);
+    setFoldersSelecting(true);
+    setSelectedFolderIds(all ? library.folders.map(folder => folder.id) : []);
+  }
+
+  function confirmDeleteSelectedFolders() {
+    if (!selectedFolderIds.length || busy || loadFailed) {
+      return;
+    }
+    const ids = [...selectedFolderIds];
+    Alert.alert(
+      'Xóa thư mục đã chọn',
+      `Xóa ${ids.length} thư mục? Audio bên trong sẽ được chuyển về “Chưa phân loại”.`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: () => deleteFolders(ids),
+        },
+      ],
+    );
+  }
+
+  async function deleteFolders(folderIds: string[]) {
     if (operation.current || loadFailed) {
+      return;
+    }
+    const source = libraryRef.current;
+    const ids = new Set(
+      source.folders
+        .filter(
+          folder =>
+            folderIds.includes(folder.id) && folder.id !== '__unfiled__',
+        )
+        .map(folder => folder.id),
+    );
+    if (!ids.size) {
       return;
     }
     operation.current = true;
     setBusy(true);
     try {
       const next = {
-        folders: library.folders.filter(folder => folder.id !== folderId),
-        audios: library.audios.map(audio =>
-          audio.folderId === folderId ? { ...audio, folderId: null } : audio,
+        folders: source.folders.filter(folder => !ids.has(folder.id)),
+        audios: source.audios.map(audio =>
+          audio.folderId !== null && ids.has(audio.folderId)
+            ? { ...audio, folderId: null }
+            : audio,
         ),
       };
       await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
@@ -795,42 +850,21 @@ function AudioQuestions() {
     ));
   }
 
-  return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar barStyle="dark-content" />
-      {selectedFolder ? (
-        <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại danh sách thư mục"
-            disabled={busy}
-            onPress={() => changePage('folders')}
-            style={interactiveStyle(styles.backButton)}
-          >
-            <Text style={styles.secondaryText}>‹ Thư mục</Text>
-          </Pressable>
-          <Text accessibilityRole="header" style={styles.title}>
-            {selectedFolder.name}
-          </Text>
-          <Text style={styles.subtitle}>
-            {audios.length} audio trong thư mục
-          </Text>
-        </View>
-      ) : (
-        <>
-          <View style={styles.header}>
-            <Text style={styles.eyebrow}>BỘ SƯU TẬP CỦA BẠN</Text>
-            <Text accessibilityRole="header" style={styles.title}>
-              {tab === 'today' ? 'Câu hỏi hôm nay' : 'Thư viện audio'}
-            </Text>
-            <Text style={styles.subtitle}>
-              {tab === 'today'
-                ? 'Mỗi câu hỏi, một bước tiến bộ.'
-                : 'Sắp xếp audio theo cách học của bạn.'}
-            </Text>
-          </View>
-        </>
-      )}
+  const playbackStatus =
+    remaining !== null
+      ? `Nghỉ ${remaining} giây · Tiếp theo: câu ${(current?.index ?? 0) + 2}/${
+          current?.total ?? audios.length
+        }`
+      : current !== null
+      ? `Đang phát ${current.index + 1}/${current.total}`
+      : finished
+      ? playMode === 'single'
+        ? 'Đã phát xong audio'
+        : 'Đã phát hết danh sách'
+      : `${audios.length} audio · Phát theo thứ tự danh sách`;
+
+  const pageContent = (
+    <>
       {busy && !pending.length && <ActivityIndicator color="#5157DB" />}
       {loadFailed && (
         <Text style={styles.validation}>
@@ -840,8 +874,33 @@ function AudioQuestions() {
       {showingFolders ? (
         <>
           <View style={styles.folderHeader}>
-            <Text style={styles.fileName}>{folders.length} thư mục</Text>
-            <Text style={styles.fileMeta}>Vuốt trái để thao tác</Text>
+            <Text style={[styles.fileName, styles.rowContent]}>
+              {foldersSelecting
+                ? `Đã chọn ${selectedFolderIds.length} thư mục`
+                : `${folders.length} thư mục`}
+            </Text>
+            {foldersSelecting && (
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => {
+                  setFoldersSelecting(false);
+                  setSelectedFolderIds([]);
+                }}
+                style={interactiveStyle(styles.textButton)}
+              >
+                <Text style={styles.secondaryText}>Hủy chọn</Text>
+              </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Thao tác nhiều thư mục"
+              disabled={busy || loadFailed}
+              onPress={() => setFolderActionsVisible(true)}
+              style={interactiveStyle(styles.iconButton)}
+            >
+              <Text style={styles.addIcon}>⋯</Text>
+            </Pressable>
           </View>
           <FlatList
             style={styles.flex}
@@ -861,8 +920,21 @@ function AudioQuestions() {
               <FolderRow
                 folder={item}
                 count={folderCounts.get(item.id) ?? 0}
-                revealed={revealedFolderId === item.id}
-                disabled={busy || loadFailed}
+                revealed={!foldersSelecting && revealedFolderId === item.id}
+                selecting={foldersSelecting}
+                selected={selectedFolderIds.includes(item.id)}
+                onToggle={() =>
+                  setSelectedFolderIds(previous =>
+                    previous.includes(item.id)
+                      ? previous.filter(id => id !== item.id)
+                      : [...previous, item.id],
+                  )
+                }
+                disabled={
+                  busy ||
+                  loadFailed ||
+                  (foldersSelecting && item.id === '__unfiled__')
+                }
                 onReveal={open => setRevealedFolderId(open ? item.id : null)}
                 onOpen={() => changePage('folders', item.id)}
                 onAdd={() => {
@@ -874,26 +946,77 @@ function AudioQuestions() {
               />
             )}
           />
-          <View style={styles.footer}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy || loadFailed}
-              onPress={() => openFolderEditor()}
-              style={interactiveStyle(styles.primary)}
-            >
-              <Text style={styles.primaryText}>+ Tạo thư mục</Text>
-            </Pressable>
-          </View>
+          {foldersSelecting && (
+            <View style={styles.footer}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Xóa thư mục đã chọn (${selectedFolderIds.length})`}
+                disabled={busy || !selectedFolderIds.length}
+                onPress={confirmDeleteSelectedFolders}
+                style={interactiveStyle([
+                  styles.deleteAction,
+                  (busy || !selectedFolderIds.length) && styles.disabled,
+                ])}
+              >
+                <Text style={styles.deleteActionText}>
+                  Xóa thư mục đã chọn ({selectedFolderIds.length})
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </>
       ) : (
         <>
+          {selectedFolder && !selecting && (
+            <View style={styles.audioToolbar}>
+              <Text style={[styles.fileName, styles.rowContent]}>
+                {audios.length} audio trong thư mục
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  audios.length ? 'Thêm audio' : 'Thêm audio MP3'
+                }
+                accessibilityHint="Chọn tệp MP3 để thêm vào thư mục"
+                disabled={busy || loadFailed || current !== null}
+                onPress={chooseFiles}
+                style={interactiveStyle([
+                  styles.iconButton,
+                  (busy || loadFailed || current !== null) && styles.disabled,
+                ])}
+              >
+                <Text style={styles.addIcon}>+</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  current === null ? 'Phát tất cả' : 'Dừng phát'
+                }
+                disabled={busy || loadFailed || !audios.length}
+                onPress={
+                  current === null ? () => playQueue(audios, 'all') : stop
+                }
+                style={interactiveStyle([
+                  styles.iconButton,
+                  styles.playIconButton,
+                  (busy || loadFailed || !audios.length) && styles.disabled,
+                ])}
+              >
+                <Text style={styles.playIcon}>
+                  {current === null ? '▶' : '■'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
           {!!audios.length && (
             <View style={styles.selectionBar}>
-              <Text style={styles.fileName}>
-                {selecting
-                  ? `Đã chọn ${selectedIds.length}`
-                  : `${audios.length} audio`}
-              </Text>
+              {(!selectedFolder || selecting) && (
+                <Text style={styles.fileName}>
+                  {selecting
+                    ? `Đã chọn ${selectedIds.length}`
+                    : `${audios.length} audio`}
+                </Text>
+              )}
               {selecting && (
                 <Pressable
                   accessibilityRole="button"
@@ -950,7 +1073,6 @@ function AudioQuestions() {
                   setCustomGap={setCustomGap}
                   gapUnit={gapUnit}
                   setGapUnit={setGapUnit}
-                  customSeconds={customSeconds}
                   validCustomGap={validCustomGap}
                   disabled={current !== null}
                 />
@@ -1025,77 +1147,184 @@ function AudioQuestions() {
                 <Text style={styles.deleteActionText}>Xóa đã chọn</Text>
               </Pressable>
             </View>
-          ) : (
+          ) : (selectedFolder && (current !== null || finished)) ||
+            (current !== null &&
+              playbackBreakMode === 'hybrid' &&
+              markingAudio === null) ? (
             <View style={styles.footer}>
               {current !== null &&
                 playbackBreakMode === 'hybrid' &&
                 markingAudio === null && (
                   <View style={styles.actionRow}>{markingButtons(true)}</View>
                 )}
-              {!!audios.length && (
+              {selectedFolder && !!audios.length && (
                 <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                  {remaining !== null
-                    ? `Nghỉ ${remaining} giây · Tiếp theo: câu ${
-                        (current?.index ?? 0) + 2
-                      }/${current?.total ?? audios.length}`
-                    : current !== null
-                    ? `Đang phát ${current.index + 1}/${current.total}`
-                    : finished
-                    ? playMode === 'single'
-                      ? 'Đã phát xong audio'
-                      : 'Đã phát hết danh sách'
-                    : `${audios.length} audio · Phát theo thứ tự danh sách`}
+                  {playbackStatus}
                 </Text>
               )}
-              <View style={styles.actionRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    audios.length ? 'Thêm audio' : 'Thêm audio MP3'
-                  }
-                  disabled={busy || loadFailed || current !== null}
-                  onPress={chooseFiles}
-                  style={interactiveStyle([
-                    audios.length ? styles.secondary : styles.primary,
-                    styles.grow,
-                    (busy || current !== null) && styles.disabled,
-                  ])}
-                >
-                  <Text
-                    style={
-                      audios.length ? styles.secondaryText : styles.primaryText
-                    }
-                  >
-                    + Thêm audio
-                  </Text>
-                </Pressable>
-                {!!audios.length && (
+            </View>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <StatusBar barStyle="dark-content" />
+      {selectedFolder ? (
+        <FolderDetailScreen
+          title={selectedFolder.name}
+          disabled={busy || loadFailed}
+          onBack={() => changePage('folders')}
+          onActions={
+            selectedFolder.id === '__unfiled__'
+              ? undefined
+              : () => {
+                  Alert.alert('Thao tác thư mục', selectedFolder.name, [
+                    {
+                      text: 'Chỉnh sửa thư mục',
+                      onPress: () => openFolderEditor(selectedFolder.id),
+                    },
+                    {
+                      text: 'Xóa thư mục',
+                      style: 'destructive',
+                      onPress: () => confirmDeleteFolder(selectedFolder.id),
+                    },
+                    { text: 'Hủy', style: 'cancel' },
+                  ]);
+                }
+          }
+        >
+          {pageContent}
+        </FolderDetailScreen>
+      ) : (
+        <SafeAreaView style={styles.screen}>
+          <View style={styles.header}>
+            <Text style={styles.eyebrow}>BỘ SƯU TẬP CỦA BẠN</Text>
+            <View style={styles.headerTitleRow}>
+              <Text
+                accessibilityRole="header"
+                style={[
+                  styles.title,
+                  styles.rowContent,
+                  tab === 'today' && styles.todayTitle,
+                ]}
+              >
+                {tab === 'today' ? 'Câu hỏi hôm nay' : 'Thư viện audio'}
+              </Text>
+              {tab === 'today' && (
+                <View style={styles.headerActions}>
                   <Pressable
                     accessibilityRole="button"
-                    disabled={busy}
+                    accessibilityLabel={
+                      audios.length ? 'Thêm audio' : 'Thêm audio MP3'
+                    }
+                    disabled={
+                      busy || loadFailed || selecting || current !== null
+                    }
+                    onPress={chooseFiles}
+                    style={interactiveStyle([
+                      styles.iconButton,
+                      (busy || loadFailed || selecting || current !== null) &&
+                        styles.disabled,
+                    ])}
+                  >
+                    <Text style={styles.addIcon}>+</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      current === null ? 'Phát tất cả' : 'Dừng phát'
+                    }
+                    accessibilityValue={{ text: playbackStatus }}
+                    disabled={busy || loadFailed || selecting || !audios.length}
                     onPress={
                       current === null ? () => playQueue(audios, 'all') : stop
                     }
                     style={interactiveStyle([
-                      styles.primary,
-                      styles.grow,
-                      busy && styles.disabled,
+                      styles.iconButton,
+                      styles.playIconButton,
+                      (busy || loadFailed || selecting || !audios.length) &&
+                        styles.disabled,
                     ])}
                   >
-                    <Text style={styles.primaryText}>
-                      {current === null ? '▶  Phát tất cả' : '■  Dừng phát'}
+                    <Text style={styles.playIcon}>
+                      {current === null ? '▶' : '■'}
                     </Text>
                   </Pressable>
-                )}
-              </View>
+                </View>
+              )}
+              {tab === 'folders' && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tạo thư mục mới"
+                  disabled={busy || loadFailed || foldersSelecting}
+                  onPress={() => openFolderEditor()}
+                  style={interactiveStyle([
+                    styles.iconButton,
+                    (busy || loadFailed || foldersSelecting) && styles.disabled,
+                  ])}
+                >
+                  <Text style={styles.addIcon}>+</Text>
+                </Pressable>
+              )}
             </View>
-          )}
-        </>
+          </View>
+          {pageContent}
+          <BottomNavigation
+            selected={tab}
+            disabled={busy}
+            onNavigate={changePage}
+          />
+        </SafeAreaView>
       )}
-      <BottomNavigation
-        selected={tab}
-        disabled={busy}
-        onNavigate={changePage}
+      <FolderActionsModal
+        visible={folderActionsVisible}
+        onClose={() => setFolderActionsVisible(false)}
+        actions={
+          foldersSelecting
+            ? [
+                {
+                  label:
+                    selectedFolderIds.length === library.folders.length
+                      ? 'Bỏ chọn tất cả thư mục'
+                      : 'Chọn tất cả thư mục',
+                  disabled: busy || !library.folders.length,
+                  onPress: () =>
+                    setSelectedFolderIds(
+                      selectedFolderIds.length === library.folders.length
+                        ? []
+                        : library.folders.map(folder => folder.id),
+                    ),
+                },
+                {
+                  label: 'Xóa thư mục đã chọn',
+                  destructive: true,
+                  disabled: busy || !selectedFolderIds.length,
+                  onPress: confirmDeleteSelectedFolders,
+                },
+                {
+                  label: 'Kết thúc chọn',
+                  onPress: () => {
+                    setFoldersSelecting(false);
+                    setSelectedFolderIds([]);
+                  },
+                },
+              ]
+            : [
+                {
+                  label: 'Chọn nhiều thư mục',
+                  disabled: !library.folders.length,
+                  onPress: () => startFolderSelection(),
+                },
+                {
+                  label: 'Chọn tất cả thư mục',
+                  disabled: !library.folders.length,
+                  onPress: () => startFolderSelection(true),
+                },
+              ]
+        }
       />
       <Modal
         visible={markingAudio !== null}
@@ -1415,7 +1644,7 @@ function AudioQuestions() {
           </View>
         </SafeAreaView>
       </Modal>
-    </SafeAreaView>
+    </>
   );
 }
 
@@ -1428,6 +1657,34 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  todayTitle: { fontSize: 20, lineHeight: 28 },
+  audioToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  rowContent: { flex: 1 },
+  iconButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: theme.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playIconButton: { backgroundColor: theme.primary },
+  addIcon: { color: theme.primary, fontSize: 28, lineHeight: 32 },
+  playIcon: { color: theme.surface, fontSize: 18 },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   grow: { flexGrow: 1, flexBasis: 140 },
   screen: { flex: 1, backgroundColor: theme.background },
@@ -1437,7 +1694,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     paddingHorizontal: 20,
     gap: 8,
   },

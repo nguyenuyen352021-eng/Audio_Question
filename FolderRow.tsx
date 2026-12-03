@@ -15,6 +15,9 @@ type Props = {
   count: number;
   revealed: boolean;
   disabled: boolean;
+  selecting: boolean;
+  selected: boolean;
+  onToggle: () => void;
   onReveal: (open: boolean) => void;
   onOpen: () => void;
   onAdd: () => void;
@@ -27,11 +30,11 @@ export default function FolderRow(props: Props) {
   const width = props.folder.id === '__unfiled__' ? 76 : 244;
   useEffect(() => {
     Animated.spring(offset, {
-      toValue: props.revealed ? -width : 0,
+      toValue: props.revealed && !props.selecting ? -width : 0,
       useNativeDriver: true,
       bounciness: 0,
     }).start();
-  }, [offset, props.revealed, width]);
+  }, [offset, props.revealed, props.selecting, width]);
 
   const latest = useRef(props);
   latest.current = props;
@@ -50,6 +53,7 @@ export default function FolderRow(props: Props) {
     };
     const shouldCapture = (_: unknown, gesture: { dx: number; dy: number }) =>
       !latest.current.disabled &&
+      !latest.current.selecting &&
       Math.abs(gesture.dx) > 10 &&
       Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5;
     const finish = (dx: number, vx: number) => {
@@ -88,7 +92,11 @@ export default function FolderRow(props: Props) {
     <View style={styles.container}>
       <View
         style={styles.actions}
-        pointerEvents={props.revealed && !props.disabled ? 'auto' : 'none'}
+        pointerEvents={
+          props.revealed && !props.selecting && !props.disabled
+            ? 'auto'
+            : 'none'
+        }
         accessibilityElementsHidden={!props.revealed}
         importantForAccessibility={
           props.revealed ? 'auto' : 'no-hide-descendants'
@@ -140,15 +148,32 @@ export default function FolderRow(props: Props) {
         style={{ transform: [{ translateX: offset }] }}
       >
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Mở thư mục ${props.folder.name}`}
-          accessibilityHint="Vuốt sang trái để hiện các thao tác thư mục"
+          accessibilityRole={
+            props.selecting && props.folder.id !== '__unfiled__'
+              ? 'checkbox'
+              : 'button'
+          }
+          accessibilityState={{
+            checked: props.selecting ? props.selected : undefined,
+            disabled: props.disabled,
+          }}
+          accessibilityLabel={`${
+            props.selecting ? 'Chọn thư mục' : 'Mở thư mục'
+          } ${props.folder.name}`}
+          accessibilityHint={
+            props.selecting
+              ? props.folder.id === '__unfiled__'
+                ? 'Thư mục hệ thống không thể xóa'
+                : 'Chạm để chọn hoặc bỏ chọn thư mục'
+              : 'Vuốt sang trái để hiện các thao tác thư mục'
+          }
           accessibilityActions={[
             { name: 'revealActions', label: 'Hiện thao tác thư mục' },
           ]}
           onAccessibilityAction={event => {
             if (
               !props.disabled &&
+              !props.selecting &&
               event.nativeEvent.actionName === 'revealActions'
             ) {
               props.onReveal(true);
@@ -164,18 +189,31 @@ export default function FolderRow(props: Props) {
             if (swiping.current || suppressPress.current) {
               return;
             }
+            if (props.selecting) {
+              props.onToggle();
+              return;
+            }
             props.revealed ? props.onReveal(false) : props.onOpen();
           }}
-          style={interactiveStyle(styles.row)}
+          style={interactiveStyle([
+            styles.row,
+            props.selected && styles.selected,
+          ])}
         >
-          <Text style={styles.icon}>▣</Text>
+          <Text style={styles.icon}>
+            {props.selecting && props.folder.id !== '__unfiled__'
+              ? props.selected
+                ? '☑'
+                : '☐'
+              : '▣'}
+          </Text>
           <View style={styles.content}>
             <Text numberOfLines={1} style={styles.name}>
               {props.folder.name}
             </Text>
             <Text style={styles.meta}>{props.count} audio</Text>
           </View>
-          <Text style={styles.icon}>›</Text>
+          {!props.selecting && <Text style={styles.icon}>›</Text>}
         </Pressable>
       </Animated.View>
     </View>
@@ -183,6 +221,7 @@ export default function FolderRow(props: Props) {
 }
 
 const styles = StyleSheet.create({
+  selected: { backgroundColor: theme.primarySoft, borderColor: theme.primary },
   container: {
     borderRadius: 18,
     overflow: 'hidden',
