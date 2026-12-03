@@ -26,6 +26,7 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import FolderRow from './FolderRow';
 
 import {
   LIBRARY_KEY,
@@ -44,8 +45,10 @@ function AudioQuestions() {
   });
   const [tab, setTab] = useState<'today' | 'folders'>('today');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [revealedFolderId, setRevealedFolderId] = useState<string | null>(null);
   const [folderModal, setFolderModal] = useState(false);
   const [folderName, setFolderName] = useState('');
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [revealedId, setRevealedId] = useState<string | null>(null);
@@ -164,6 +167,7 @@ function AudioQuestions() {
       setSelecting(false);
       setSelectedIds([]);
       setRevealedId(null);
+      setRevealedFolderId(null);
       setTab(nextTab);
       setSelectedFolderId(folderId);
     },
@@ -293,6 +297,62 @@ function AudioQuestions() {
     });
   }
 
+  function openFolderEditor(folderId: string | null = null) {
+    setRevealedFolderId(null);
+    setEditingFolderId(folderId);
+    setFolderName(
+      library.folders.find(folder => folder.id === folderId)?.name ?? '',
+    );
+    setFolderModal(true);
+  }
+
+  function confirmDeleteFolder(folderId: string) {
+    const folder = library.folders.find(item => item.id === folderId);
+    if (!folder || busy || loadFailed) {
+      return;
+    }
+    setRevealedFolderId(null);
+    Alert.alert(
+      'Xóa thư mục',
+      `Xóa “${folder.name}”? Audio bên trong sẽ được chuyển về “Chưa phân loại”.`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: () => deleteFolder(folderId),
+        },
+      ],
+    );
+  }
+
+  async function deleteFolder(folderId: string) {
+    if (operation.current || loadFailed) {
+      return;
+    }
+    operation.current = true;
+    setBusy(true);
+    try {
+      const next = {
+        folders: library.folders.filter(folder => folder.id !== folderId),
+        audios: library.audios.map(audio =>
+          audio.folderId === folderId ? { ...audio, folderId: null } : audio,
+        ),
+      };
+      await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+      setLibrary(next);
+      changePage('folders');
+    } catch {
+      Alert.alert(
+        'Không thể xóa thư mục',
+        'Thay đổi chưa được lưu. Vui lòng thử lại.',
+      );
+    } finally {
+      operation.current = false;
+      setBusy(false);
+    }
+  }
+
   async function createFolder() {
     const name = folderName.trim();
     if (!name) {
@@ -301,7 +361,9 @@ function AudioQuestions() {
     }
     if (
       folders.some(
-        folder => folder.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+        folder =>
+          folder.id !== editingFolderId &&
+          folder.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
       )
     ) {
       Alert.alert('Tên thư mục đã tồn tại', 'Vui lòng chọn tên khác.');
@@ -314,17 +376,26 @@ function AudioQuestions() {
     setBusy(true);
     try {
       const folder = {
-        id: `folder-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        id:
+          editingFolderId ??
+          `folder-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         name,
       };
-      const next = { ...library, folders: [...library.folders, folder] };
+      const next = {
+        ...library,
+        folders: editingFolderId
+          ? library.folders.map(item =>
+              item.id === editingFolderId ? folder : item,
+            )
+          : [...library.folders, folder],
+      };
       await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
       setLibrary(next);
       setFolderModal(false);
       setFolderName('');
       changePage('folders', folder.id);
     } catch {
-      Alert.alert('Không thể tạo thư mục', 'Vui lòng thử lại.');
+      Alert.alert('Không thể lưu thư mục', 'Vui lòng thử lại.');
     } finally {
       operation.current = false;
       setBusy(false);
@@ -589,7 +660,7 @@ function AudioQuestions() {
             <Pressable
               accessibilityRole="button"
               disabled={busy || loadFailed}
-              onPress={() => setFolderModal(true)}
+              onPress={() => openFolderEditor()}
               style={styles.chip}
             >
               <Text style={styles.secondaryText}>+ Tạo thư mục</Text>
@@ -605,29 +676,26 @@ function AudioQuestions() {
               </Text>
             }
             renderItem={({ item }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Mở thư mục ${item.name}`}
-                disabled={busy}
-                onPress={() => changePage('folders', item.id)}
-                style={styles.row}
-              >
-                <Text style={styles.number}>▣</Text>
-                <View style={styles.rowContent}>
-                  <Text style={styles.fileName}>{item.name}</Text>
-                  <Text style={styles.fileMeta}>
-                    {
-                      library.audios.filter(
-                        audio =>
-                          audio.folderId ===
-                          (item.id === '__unfiled__' ? null : item.id),
-                      ).length
-                    }{' '}
-                    audio
-                  </Text>
-                </View>
-                <Text style={styles.secondaryText}>›</Text>
-              </Pressable>
+              <FolderRow
+                folder={item}
+                count={
+                  library.audios.filter(
+                    audio =>
+                      audio.folderId ===
+                      (item.id === '__unfiled__' ? null : item.id),
+                  ).length
+                }
+                revealed={revealedFolderId === item.id}
+                disabled={busy || loadFailed}
+                onReveal={open => setRevealedFolderId(open ? item.id : null)}
+                onOpen={() => changePage('folders', item.id)}
+                onAdd={() => {
+                  changePage('folders', item.id);
+                  chooseFiles();
+                }}
+                onEdit={() => openFolderEditor(item.id)}
+                onDelete={() => confirmDeleteFolder(item.id)}
+              />
             )}
           />
         </>
@@ -997,7 +1065,9 @@ function AudioQuestions() {
       >
         <SafeAreaView style={styles.screen}>
           <View style={styles.header}>
-            <Text style={styles.title}>Tạo thư mục</Text>
+            <Text style={styles.title}>
+              {editingFolderId ? 'Sửa thư mục' : 'Tạo thư mục'}
+            </Text>
             <Text style={styles.subtitle}>
               Đặt tên để nhóm các audio của bạn.
             </Text>
@@ -1021,7 +1091,11 @@ function AudioQuestions() {
               style={styles.primary}
             >
               <Text style={styles.primaryText}>
-                {busy ? 'Đang tạo…' : 'Tạo thư mục'}
+                {busy
+                  ? 'Đang lưu…'
+                  : editingFolderId
+                  ? 'Lưu thay đổi'
+                  : 'Tạo thư mục'}
               </Text>
             </Pressable>
             <Pressable
