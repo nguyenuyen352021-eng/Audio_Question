@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Keyboard,
   Modal,
@@ -44,6 +45,99 @@ export default function TextToSpeechScreen(props: Props) {
   const [voice, setVoice] = useState('');
   const [voicePicker, setVoicePicker] = useState(false);
   const [voiceError, setVoiceError] = useState(false);
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const previewVersion = useRef(0);
+  const previewUtterance = useRef<string | null>(null);
+  const previewQueue = useRef<Promise<void>>(Promise.resolve());
+  const previewMounted = useRef(true);
+
+  function stopPreview() {
+    previewVersion.current += 1;
+    previewUtterance.current = null;
+    setPreviewing(null);
+    previewQueue.current = previewQueue.current
+      .then(() => Speech.stop())
+      .catch(() => {});
+  }
+  function closeVoicePicker() {
+    stopPreview();
+    setVoicePicker(false);
+  }
+  function previewVoice(item: { identifier: string; language: string }) {
+    if (previewing === item.identifier) {
+      stopPreview();
+      return;
+    }
+    const version = ++previewVersion.current;
+    previewUtterance.current = null;
+    props.onStop();
+    setPreviewing(item.identifier);
+    const sample =
+      text.trim().slice(0, 240) ||
+      (language.startsWith('vi')
+        ? 'Xin chào, đây là giọng đọc mẫu. Bạn có thể chọn giọng này để chuyển văn bản thành âm thanh.'
+        : 'Hello, this is a voice preview. You can use this voice to turn your text into audio.');
+    // Serialize stop/speak calls so rapid taps cannot start an outdated preview.
+    previewQueue.current = previewQueue.current
+      .then(async () => {
+        await Speech.stop();
+        if (!previewMounted.current || previewVersion.current !== version) {
+          return;
+        }
+        const id = await Speech.speak(sample, {
+          language: item.language,
+          ...(item.identifier ? { voice: item.identifier } : {}),
+          silentMode: 'ignore',
+        });
+        if (!previewMounted.current || previewVersion.current !== version) {
+          await Speech.stop();
+          return;
+        }
+        previewUtterance.current = id;
+      })
+      .catch(() => {
+        if (previewMounted.current && previewVersion.current === version) {
+          previewUtterance.current = null;
+          setPreviewing(null);
+          Alert.alert(
+            'Không thể nghe thử giọng',
+            'Vui lòng kiểm tra giọng đọc đã cài trên thiết bị và thử lại.',
+          );
+        }
+      });
+  }
+
+  useEffect(() => {
+    previewMounted.current = true;
+    const finish = ({ id }: { id: string }) => {
+      if (previewMounted.current && previewUtterance.current === id) {
+        previewUtterance.current = null;
+        setPreviewing(null);
+      }
+    };
+    const subscriptions = [
+      Speech.onFinish(finish),
+      Speech.onStopped(finish),
+      Speech.onError(({ id }: { id: string }) => {
+        if (previewUtterance.current === id) {
+          finish({ id });
+          Alert.alert(
+            'Không thể nghe thử giọng',
+            'Giọng đọc này hiện chưa sử dụng được. Vui lòng thử giọng khác.',
+          );
+        }
+      }),
+    ];
+    return () => {
+      previewMounted.current = false;
+      previewVersion.current += 1;
+      previewUtterance.current = null;
+      subscriptions.forEach(subscription => subscription.remove());
+      previewQueue.current = previewQueue.current
+        .then(() => Speech.stop())
+        .catch(() => {});
+    };
+  }, []);
   useEffect(() => {
     let active = true;
     Speech.getAvailableVoices()
@@ -155,10 +249,20 @@ export default function TextToSpeechScreen(props: Props) {
                   accessibilityLabel="Chọn giọng đọc"
                   disabled={disabled}
                   onPress={() => setVoicePicker(true)}
-                  style={styles.voiceButton}
+                  accessibilityState={{ disabled }}
+                  accessibilityValue={{
+                    text: selectedVoice?.name ?? 'Giọng mặc định',
+                  }}
+                  style={interactiveStyle([
+                    styles.voiceButton,
+                    disabled && styles.disabled,
+                  ])}
                 >
                   <Text numberOfLines={1} style={styles.voiceName}>
-                    {selectedVoice?.name ?? 'Giọng mặc định'} ›
+                    {selectedVoice?.name ?? 'Giọng mặc định'}
+                  </Text>
+                  <Text accessible={false} style={styles.voiceChevron}>
+                    ⌄
                   </Text>
                 </Pressable>
               </View>
@@ -327,7 +431,7 @@ export default function TextToSpeechScreen(props: Props) {
         visible={voicePicker}
         transparent
         animationType="fade"
-        onRequestClose={() => setVoicePicker(false)}
+        onRequestClose={closeVoicePicker}
       >
         <SafeAreaView style={styles.overlay}>
           <View style={styles.dialog}>
@@ -339,24 +443,52 @@ export default function TextToSpeechScreen(props: Props) {
               ]}
               keyExtractor={item => item.identifier}
               renderItem={({ item }) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: voice === item.identifier }}
-                  onPress={() => {
-                    setVoice(item.identifier);
-                    setVoicePicker(false);
-                  }}
-                  style={styles.voiceOption}
-                >
-                  <Text style={styles.label}>
-                    {voice === item.identifier ? '● ' : ''}
-                    {item.name}
-                  </Text>
-                  <Text style={styles.hint}>{item.language}</Text>
-                </Pressable>
+                <View style={styles.voiceRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Chọn giọng ${item.name}`}
+                    accessibilityState={{ selected: voice === item.identifier }}
+                    onPress={() => {
+                      setVoice(item.identifier);
+                      closeVoicePicker();
+                    }}
+                    style={styles.voiceOption}
+                  >
+                    <Text style={styles.label}>
+                      {voice === item.identifier ? '● ' : ''}
+                      {item.name}
+                    </Text>
+                    <Text style={styles.hint}>{item.language}</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${
+                      previewing === item.identifier
+                        ? 'Dừng nghe thử'
+                        : 'Nghe thử'
+                    } ${item.name}`}
+                    accessibilityState={{
+                      selected: previewing === item.identifier,
+                    }}
+                    onPress={() => previewVoice(item)}
+                    style={interactiveStyle([
+                      styles.play,
+                      previewing === item.identifier && styles.previewActive,
+                    ])}
+                  >
+                    <Text
+                      style={[
+                        styles.playIcon,
+                        previewing === item.identifier && styles.white,
+                      ]}
+                    >
+                      {previewing === item.identifier ? '■' : '▶'}
+                    </Text>
+                  </Pressable>
+                </View>
               )}
             />
-            {button('Đóng chọn giọng', () => setVoicePicker(false))}
+            {button('Đóng chọn giọng', closeVoicePicker)}
           </View>
         </SafeAreaView>
       </Modal>
@@ -399,8 +531,23 @@ const styles = StyleSheet.create({
   },
   selectedChip: { backgroundColor: theme.primary },
   white: { color: theme.surface },
-  voiceButton: { minHeight: 44, justifyContent: 'center', flexShrink: 1 },
-  voiceName: { fontSize: 13, color: theme.muted },
+  voiceButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 12,
+    backgroundColor: theme.background,
+  },
+  voiceName: { flex: 1, fontSize: 16, lineHeight: 24, color: theme.text },
+  voiceChevron: { fontSize: 20, color: theme.muted },
   convert: {
     minHeight: 52,
     alignItems: 'center',
@@ -470,6 +617,13 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     maxHeight: '80%',
   },
-  voiceOption: { minHeight: 56, justifyContent: 'center', paddingVertical: 8 },
+  voiceRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  previewActive: { backgroundColor: theme.primary },
+  voiceOption: {
+    flex: 1,
+    minHeight: 56,
+    justifyContent: 'center',
+    paddingVertical: 8,
+  },
   disabled: { opacity: 0.45 },
 });
