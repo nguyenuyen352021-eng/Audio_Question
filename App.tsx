@@ -32,6 +32,13 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import TextToSpeechScreen from './TextToSpeechScreen';
+import {
+  createSpeechMp3,
+  discardSpeechMp3,
+  deleteSpeechAudios,
+  recoverSpeechFiles,
+} from './speechFiles';
 import GroupHeader from './GroupHeader';
 import CreateGroupModal from './CreateGroupModal';
 import FormScreen from './FormScreen';
@@ -94,13 +101,12 @@ function AudioQuestions() {
   const [destinationModal, setDestinationModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
-  const [today, setToday] = useState(localDay);
   const folders = [
     ...library.folders,
     ...(selectedFolderId === '__unfiled__' ||
     library.audios.some(audio => audio.folderId === null) ||
     library.groups?.some(group => group.folderId === null)
-      ? [{ id: '__unfiled__', name: 'Câu hỏi hôm nay' }]
+      ? [{ id: '__unfiled__', name: 'Chưa phân loại' }]
       : []),
   ];
   const folderCounts = useMemo(() => {
@@ -129,7 +135,9 @@ function AudioQuestions() {
         );
   const audios =
     tab === 'today'
-      ? library.audios.filter(audio => audio.addedOn === today)
+      ? library.audios
+          .filter(audio => audio.source === 'tts')
+          .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
       : [
           ...new Map(
             audioGroups
@@ -208,6 +216,7 @@ function AudioQuestions() {
       const raw = await AsyncStorage.getItem(LIBRARY_KEY);
       if (raw !== null) {
         const restored = parseLibrary(raw);
+        await recoverSpeechFiles(restored);
         if (active) {
           setLibrary(restored);
         }
@@ -216,13 +225,13 @@ function AudioQuestions() {
       const legacy = await AsyncStorage.getItem(LEGACY_KEY);
       if (legacy !== null) {
         const migrated = migrateLegacy(legacy, localDay());
+        await recoverSpeechFiles(migrated);
         await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(migrated));
         if (active) {
           setLibrary(migrated);
         }
       }
     }
-    const dateTimer = setInterval(() => setToday(localDay()), 60000);
     load()
       .catch(() => {
         if (active) {
@@ -242,7 +251,6 @@ function AudioQuestions() {
       active = false;
       mounted.current = false;
       markCurrent.current = null;
-      clearInterval(dateTimer);
       generation.current += 1;
       if (repeatTimer.current !== null) {
         clearTimeout(repeatTimer.current);
@@ -328,6 +336,7 @@ function AudioQuestions() {
     setFinished(false);
     try {
       await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+      libraryRef.current = next;
       setLibrary(next);
       setSelecting(false);
       setSelectedIds([]);
@@ -373,6 +382,114 @@ function AudioQuestions() {
       setEditingAudioId(null);
       setAudioName('');
     }
+  }
+
+  async function convertText(text: string, language: string, voice: string) {
+    if (operation.current || loadFailed) {
+      return false;
+    }
+    operation.current = true;
+    setBusy(true);
+    stop();
+    setFinished(false);
+    let audio: AudioQuestion | null = null;
+    try {
+      audio = await createSpeechMp3(text, language, voice);
+      const next = {
+        ...libraryRef.current,
+        audios: [...libraryRef.current.audios, audio],
+      };
+      await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+      libraryRef.current = next;
+      if (mounted.current) {
+        setLibrary(next);
+      }
+      return true;
+    } catch (error) {
+      if (audio) {
+        try {
+          await discardSpeechMp3(audio);
+        } catch {
+          Alert.alert(
+            'Chưa dọn được file',
+            'File MP3 chưa lưu vào danh sách. Vui lòng kiểm tra dung lượng thiết bị.',
+          );
+        }
+      }
+      if (mounted.current) {
+        Alert.alert(
+          'Không thể tạo MP3',
+          error instanceof Error
+            ? error.message
+            : 'Vui lòng kiểm tra giọng đọc đã cài trên thiết bị và thử lại.',
+        );
+      }
+      return false;
+    } finally {
+      operation.current = false;
+      if (mounted.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  function confirmDeleteSpeech(ids: string[]) {
+    if (!ids.length || busy || loadFailed) {
+      return;
+    }
+    Alert.alert(
+      'Xóa audio và file MP3',
+      `Xóa ${ids.length} audio khỏi ứng dụng và thiết bị? Audio cũng sẽ bị gỡ khỏi các thư mục và nhóm đang sử dụng.`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: async () => {
+            if (operation.current) {
+              return;
+            }
+            operation.current = true;
+            setBusy(true);
+            stop();
+            setFinished(false);
+            try {
+              const result = await deleteSpeechAudios(
+                libraryRef.current,
+                ids,
+                async next => {
+                  await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+                },
+              );
+              libraryRef.current = result.library;
+              if (mounted.current) {
+                setLibrary(result.library);
+                setSelectedIds([]);
+                setSelecting(false);
+                if (result.cleanupPending) {
+                  Alert.alert(
+                    'Đang dọn file MP3',
+                    'Danh sách đã cập nhật. File còn lại sẽ được xóa khi mở lại ứng dụng.',
+                  );
+                }
+              }
+            } catch {
+              if (mounted.current) {
+                Alert.alert(
+                  'Không thể xóa audio',
+                  'Thay đổi chưa được lưu. Vui lòng thử lại.',
+                );
+              }
+            } finally {
+              operation.current = false;
+              if (mounted.current) {
+                setBusy(false);
+              }
+            }
+          },
+        },
+      ],
+    );
   }
 
   async function deleteAudios(ids: string[]) {
@@ -665,7 +782,6 @@ function AudioQuestions() {
         const next = { ...library, audios: [...library.audios, ...additions] };
         await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
         setLibrary(next);
-        setToday(localDay());
         setFinished(false);
       }
       setPending(pending.filter(file => failed.includes(file.name!)));
@@ -706,6 +822,9 @@ function AudioQuestions() {
       minutes: number;
     },
   ) {
+    const queueBreakMode =
+      groupPlayback?.id === 'tts' ? 'time_based' : playbackBreakMode;
+    const queueGapSeconds = groupPlayback?.id === 'tts' ? 0 : gapSeconds;
     const queueRepeatMode = groupPlayback?.mode ?? repeatMode;
     const queueRepeatCount = groupPlayback?.count ?? repeatCount;
     const queueRepeatMinutes = groupPlayback?.minutes ?? repeatMinutes;
@@ -714,11 +833,12 @@ function AudioQuestions() {
       return;
     }
     if (
+      groupPlayback?.id !== 'tts' &&
       !loopSingle &&
-      playbackBreakMode !== 'marking_based' &&
+      queueBreakMode !== 'marking_based' &&
       (queue.length > 1 ||
         (mode === 'all' && queueRepeatEnabled) ||
-        playbackBreakMode === 'hybrid') &&
+        queueBreakMode === 'hybrid') &&
       gap === 'custom' &&
       !validCustomGap
     ) {
@@ -849,16 +969,16 @@ function AudioQuestions() {
         }
       };
       const waitForNext = () => {
-        if (playbackBreakMode === 'marking_based') {
+        if (queueBreakMode === 'marking_based') {
           markCurrent.current = markAndAdvance;
           setMarkingAudio(audio);
           return;
         }
-        if (playbackBreakMode === 'hybrid') {
+        if (queueBreakMode === 'hybrid') {
           setMarkingAudio(audio);
         }
         const advance = () => {
-          if (playbackBreakMode === 'hybrid') {
+          if (queueBreakMode === 'hybrid') {
             return markAndAdvance('review_again');
           } else {
             playNext(index + 1);
@@ -866,19 +986,19 @@ function AudioQuestions() {
         };
         // Skip the final break only when there is no next round.
         if (
-          playbackBreakMode === 'time_based' &&
+          queueBreakMode === 'time_based' &&
           index + 1 === queue.length &&
           round === totalRounds
         ) {
           advance();
           return;
         }
-        if (gapSeconds === 0) {
+        if (queueGapSeconds === 0) {
           advance();
           return;
         }
-        const deadline = Date.now() + gapSeconds * 1000;
-        setRemaining(Math.ceil(gapSeconds));
+        const deadline = Date.now() + queueGapSeconds * 1000;
+        setRemaining(Math.ceil(queueGapSeconds));
         waitTimer.current = setInterval(() => {
           if (generation.current !== token || advancing) {
             return;
@@ -913,7 +1033,7 @@ function AudioQuestions() {
             return;
           }
           markingAvailable = true;
-          if (playbackBreakMode === 'hybrid') {
+          if (queueBreakMode === 'hybrid') {
             markCurrent.current = markAndAdvance;
           }
           sound.play(success => {
@@ -1091,13 +1211,54 @@ function AudioQuestions() {
 
   const pageContent = (
     <>
-      {busy && !pending.length && <ActivityIndicator color="#5157DB" />}
+      {busy && tab !== 'today' && !pending.length && (
+        <ActivityIndicator color="#5157DB" />
+      )}
       {loadFailed && (
         <Text style={styles.validation}>
           Không tải được dữ liệu. Đóng và mở lại app để thử lại.
         </Text>
       )}
-      {showingFolders ? (
+      {tab === 'today' ? (
+        <TextToSpeechScreen
+          audios={audios}
+          busy={busy}
+          loadFailed={loadFailed}
+          currentId={current?.id ?? null}
+          status={playbackStatus}
+          selecting={selecting}
+          selectedIds={selectedIds}
+          onSelect={() => selectAudio()}
+          onCancelSelect={() => {
+            setSelecting(false);
+            setSelectedIds([]);
+          }}
+          onToggle={toggleAudio}
+          onSelectAll={() =>
+            setSelectedIds(
+              selectedIds.length === audios.length
+                ? []
+                : audios.map(audio => audio.id),
+            )
+          }
+          onConvert={convertText}
+          onPlay={queue =>
+            playQueue(queue, queue.length === 1 ? 'single' : 'all', false, {
+              id: 'tts',
+              mode: 'off',
+              count: 1,
+              minutes: 15,
+            })
+          }
+          onStop={stop}
+          onDelete={confirmDeleteSpeech}
+          onAddToFolder={ids => {
+            setSelectedIds(ids);
+            setDestinationError('');
+            setDestinationModal(true);
+          }}
+        />
+      ) : showingFolders ? (
         <>
           <View style={styles.folderHeader}>
             <Text style={[styles.fileName, styles.rowContent]}>
@@ -1349,11 +1510,7 @@ function AudioQuestions() {
             ListEmptyComponent={
               <EmptyState
                 icon="♫"
-                title={
-                  tab === 'today'
-                    ? 'Sẵn sàng cho câu hỏi mới'
-                    : 'Thư mục đang trống'
-                }
+                title="Thư mục đang trống"
                 description="Chọn tệp MP3 trên máy để bắt đầu luyện nghe."
               />
             }
@@ -1531,51 +1688,8 @@ function AudioQuestions() {
                   tab === 'today' && styles.todayTitle,
                 ]}
               >
-                {tab === 'today' ? 'Câu hỏi hôm nay' : 'Thư viện audio'}
+                {tab === 'today' ? 'Text to Speech' : 'Thư viện audio'}
               </Text>
-              {tab === 'today' && (
-                <View style={styles.headerActions}>
-                  {repeatControl}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      audios.length ? 'Thêm audio' : 'Thêm audio MP3'
-                    }
-                    disabled={
-                      busy || loadFailed || selecting || current !== null
-                    }
-                    onPress={chooseFiles}
-                    style={interactiveStyle([
-                      styles.iconButton,
-                      (busy || loadFailed || selecting || current !== null) &&
-                        styles.disabled,
-                    ])}
-                  >
-                    <Text style={styles.addIcon}>+</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      current === null ? 'Phát tất cả' : 'Dừng phát'
-                    }
-                    accessibilityValue={{ text: playbackStatus }}
-                    disabled={busy || loadFailed || selecting || !audios.length}
-                    onPress={
-                      current === null ? () => playQueue(audios, 'all') : stop
-                    }
-                    style={interactiveStyle([
-                      styles.iconButton,
-                      styles.playIconButton,
-                      (busy || loadFailed || selecting || !audios.length) &&
-                        styles.disabled,
-                    ])}
-                  >
-                    <Text style={styles.playIcon}>
-                      {current === null ? '▶' : '■'}
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
               {tab === 'folders' && (
                 <Pressable
                   accessibilityRole="button"

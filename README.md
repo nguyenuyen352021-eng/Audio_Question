@@ -98,13 +98,36 @@ To learn more about React Native, take a look at the following resources:
 
 ## Audio Question
 
-- Chạm dấu **+** ở giữa màn hình để mở trình chọn tệp của máy.
-- Chọn một hoặc nhiều tệp `.mp3`, sau đó bấm **Lưu**. Bấm **Hủy** để bỏ lựa chọn.
-- App sao chép audio vào thư mục Documents riêng và lưu danh sách trên máy, giữ lại sau khi khởi động lại.
-- **Phát tất cả** phát từ đầu theo thứ tự danh sách, tự chuyển audio và dừng khi hết. **Dừng phát** kết thúc lượt hiện tại; lần phát sau bắt đầu lại từ audio đầu tiên.
-- Nếu một audio lỗi, app dừng và thông báo tên tệp.
+Tab **Hôm nay** là trang **Text to Speech**:
 
-Sau khi cài dependencies bằng `npm install`, cần build lại app để liên kết các native module mới. Với iOS chạy `bundle exec pod install --project-directory=ios` trước `npm run ios`.
+- Nhập văn bản (tối đa 4.000 ký tự), chọn Tiếng Việt hoặc English và giọng đọc có trên thiết bị, rồi bấm **Chuyển thành MP3**.
+- App lưu MP3 cuối cùng vào Documents/SpeechMP3 của ứng dụng. WAV và các file tạm được dọn sau khi chuyển; cache của tác vụ bị gián đoạn được dọn khi mở lại app.
+- Danh sách hiển thị tất cả audio do Text to Speech tạo, kể cả audio đã thêm vào thư mục. Các MP3 đã nhập trước đây vẫn nằm trong tab Thư mục.
+- Mỗi card có phát/dừng, thêm vào thư mục và xóa. **Chọn nhiều** hỗ trợ phát theo thứ tự, xóa và thêm vào thư mục hàng loạt.
+- **Xóa tại Text to Speech** có xác nhận, xóa file vật lý và gỡ các tham chiếu tới audio trong thư mục/nhóm. App tạm chuyển file vào SpeechTrash trước khi lưu thư viện; nếu lưu lỗi, file được khôi phục. Nếu bị đóng giữa chừng, app tiếp tục dọn hoặc khôi phục khi mở lại.
+- Xóa audio tại chi tiết thư mục vẫn chỉ cập nhật thư viện, không gọi luồng xóa file vật lý của Text to Speech.
+
+Trong **Thư mục**, chọn thư mục rồi chạm **+** để nhập một hoặc nhiều MP3. Cài đặt phát, lặp và nhóm theo ngày/nhóm tự tạo vẫn sử dụng được.
+
+### Thư viện và xuất file giọng nói
+
+`@mhpdev/react-native-speech` cung cấp danh sách giọng đọc và ID giọng hệ thống. Phiên bản 1.4.4 chưa có API xuất file, nên package nội bộ `native/speech-file` bổ sung cầu nối `AQSpeechFile.synthesize`:
+
+- iOS: AVSpeechSynthesizer.writeUtterance xuất buffer, chuẩn hóa thành WAV PCM 16-bit mono.
+- Android: TextToSpeech.synthesizeToFile tạo WAV bằng giọng được chọn.
+- `@bitnet-infotech/react-native-wav-to-mp3` mã hóa WAV thành MP3 128 kbps; nếu native trả MP3 thì bỏ qua mã hóa lại.
+- `@dr.pogodin/react-native-fs` quản lý file trong sandbox; không cần quyền microphone hay quyền đọc/ghi toàn bộ bộ nhớ.
+
+Giọng khả dụng phụ thuộc gói giọng nói đã cài trên thiết bị. Nếu thiếu giọng, cần cài trong cài đặt Text to Speech của hệ điều hành. Audio lưu trong sandbox của ứng dụng, không tự xuất vào thư viện Music/Downloads.
+
+Sau khi cài dependencies bằng `npm install`, cần build lại app để liên kết native modules:
+
+```sh
+bundle exec pod install --project-directory=ios
+npm run ios
+# hoặc
+npm run android
+```
 
 Kiểm tra: `npx tsc --noEmit`, `npm run lint`, `npm test -- --runInBand --watchman=false`.
 
