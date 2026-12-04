@@ -124,6 +124,8 @@ function AudioQuestions() {
     total: number;
   } | null>(null);
   const [finished, setFinished] = useState(false);
+  const [loopingAudioId, setLoopingAudioId] = useState<string | null>(null);
+  const loopingAudio = useRef<string | null>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const repeatEnabled = repeatMode !== 'off';
   const [repeatMinutes, setRepeatMinutes] = useState(15);
@@ -149,6 +151,8 @@ function AudioQuestions() {
   const operation = useRef(false);
 
   const stop = useCallback(() => {
+    loopingAudio.current = null;
+    setLoopingAudioId(null);
     generation.current += 1;
     if (repeatTimer.current !== null) {
       clearTimeout(repeatTimer.current);
@@ -655,11 +659,16 @@ function AudioQuestions() {
     setPlaybackBreakMode(next);
   }
 
-  function playQueue(queue: AudioQuestion[], mode: 'all' | 'single') {
+  function playQueue(
+    queue: AudioQuestion[],
+    mode: 'all' | 'single',
+    loopSingle = false,
+  ) {
     if (!queue.length || loadFailed || operation.current) {
       return;
     }
     if (
+      !loopSingle &&
       playbackBreakMode !== 'marking_based' &&
       (queue.length > 1 ||
         (mode === 'all' && repeatEnabled) ||
@@ -674,6 +683,10 @@ function AudioQuestions() {
       return;
     }
     stop();
+    if (loopSingle) {
+      loopingAudio.current = queue[0].id;
+      setLoopingAudioId(queue[0].id);
+    }
     setPlayMode(mode);
     setFinished(false);
     Sound.setCategory('Playback');
@@ -869,6 +882,10 @@ function AudioQuestions() {
               );
               return;
             }
+            if (loopingAudio.current === audio.id) {
+              playNext(index);
+              return;
+            }
             waitForNext();
           });
         },
@@ -876,6 +893,18 @@ function AudioQuestions() {
       player.current = sound;
     };
     playNext(0);
+  }
+
+  function toggleAudioLoop(audio: AudioQuestion) {
+    if (busy || loadFailed || operation.current) {
+      return;
+    }
+    if (loopingAudio.current === audio.id) {
+      loopingAudio.current = null;
+      setLoopingAudioId(null);
+      return;
+    }
+    playQueue([audio], 'single', true);
   }
 
   function markingButtons(horizontal = false) {
@@ -1170,6 +1199,8 @@ function AudioQuestions() {
                 audio={item}
                 index={index}
                 playing={current?.id === item.id}
+                looping={loopingAudioId === item.id}
+                onLoop={() => toggleAudioLoop(item)}
                 waiting={remaining !== null}
                 selecting={selecting}
                 selected={selectedIds.includes(item.id)}

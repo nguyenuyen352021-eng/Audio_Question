@@ -14,6 +14,8 @@ type Props = {
   audio: AudioQuestion;
   index: number;
   playing: boolean;
+  looping: boolean;
+  onLoop: () => void;
   waiting: boolean;
   selecting: boolean;
   selected: boolean;
@@ -221,17 +223,43 @@ export default function AudioRow(props: Props) {
             )}
           </View>
           {!props.selecting && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${props.playing ? 'Dừng' : 'Phát'} ${
-                props.audio.name
-              }`}
-              disabled={props.disabled}
-              onPress={props.onPlay}
-              style={interactiveStyle(styles.play)}
-            >
-              <Text style={styles.playText}>{props.playing ? '■' : '▶'}</Text>
-            </Pressable>
+            <View style={styles.playbackActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Lặp audio ${props.audio.name}`}
+                accessibilityState={{
+                  selected: props.looping,
+                  disabled: props.disabled,
+                }}
+                accessibilityHint="Bật hoặc tắt lặp vô hạn audio này"
+                disabled={props.disabled}
+                onPress={props.onLoop}
+                style={interactiveStyle([
+                  styles.loop,
+                  props.looping && styles.loopActive,
+                ])}
+              >
+                <Text
+                  style={[
+                    styles.loopIcon,
+                    props.looping && styles.loopIconActive,
+                  ]}
+                >
+                  ↻
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${props.playing ? 'Dừng' : 'Phát'} ${
+                  props.audio.name
+                }`}
+                disabled={props.disabled}
+                onPress={props.onPlay}
+                style={interactiveStyle(styles.play)}
+              >
+                <Text style={styles.playText}>{props.playing ? '■' : '▶'}</Text>
+              </Pressable>
+            </View>
           )}
         </Pressable>
       </Animated.View>
@@ -290,10 +318,21 @@ const styles = StyleSheet.create({
   },
   mastered: { backgroundColor: theme.primarySoft, color: theme.primary },
   review: { backgroundColor: '#FFF1E7', color: '#8A4815' },
+  playbackActions: { alignItems: 'center', gap: 4 },
+  loop: {
+    width: 48,
+    height: 48,
+    borderRadius: 22,
+    backgroundColor: theme.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loopActive: { backgroundColor: theme.primary },
+  loopIcon: { color: theme.primary, fontSize: 26, lineHeight: 28 },
+  loopIconActive: { color: theme.surface },
   play: {
     width: 48,
     height: 48,
-    marginLeft: 10,
     borderRadius: 22,
     backgroundColor: '#E6E8FF',
     alignItems: 'center',
