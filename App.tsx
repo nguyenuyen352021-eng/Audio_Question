@@ -1195,9 +1195,21 @@ function AudioQuestions() {
         <>
           {selectedFolder && !selecting && (
             <View style={styles.audioToolbar}>
-              <Text style={[styles.fileName, styles.rowContent]}>
-                {audios.length} audio trong thư mục
-              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Chọn nhiều"
+                disabled={busy || loadFailed || !audios.length}
+                onPress={() => selectAudio()}
+                style={interactiveStyle([
+                  styles.folderSelectionButton,
+                  (busy || loadFailed || !audios.length) && styles.disabled,
+                ])}
+              >
+                <Text style={styles.secondaryText}>Chọn nhiều</Text>
+                <Text style={styles.folderAudioCount}>
+                  {audios.length} audio
+                </Text>
+              </Pressable>
               {repeatControl}
               <Pressable
                 accessibilityRole="button"
@@ -1235,7 +1247,7 @@ function AudioQuestions() {
               </Pressable>
             </View>
           )}
-          {!!audios.length && (
+          {!!audios.length && (!selectedFolder || selecting) && (
             <View style={styles.selectionBar}>
               {(!selectedFolder || selecting) && (
                 <Text style={styles.fileName}>
@@ -2021,6 +2033,14 @@ const styles = StyleSheet.create({
   },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   todayTitle: { fontSize: 20, lineHeight: 28 },
+  folderSelectionButton: {
+    flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  folderAudioCount: { fontSize: 12, lineHeight: 18, color: theme.muted },
   audioToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
