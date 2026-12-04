@@ -1001,6 +1001,45 @@ function AudioQuestions() {
         : 'Đã phát hết danh sách'
       : `${audios.length} audio · Phát theo thứ tự danh sách`;
 
+  function confirmDeleteGroup(group: FolderAudioGroup) {
+    if (busy || loadFailed || operation.current) {
+      return;
+    }
+    Alert.alert(
+      'Xóa nhóm',
+      `Xóa nhóm “${group.name}”? Các audio vẫn được giữ nguyên trong ứng dụng và nhóm theo ngày.`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: async () => {
+            const source = libraryRef.current;
+            if (!(source.groups ?? []).some(item => item.id === group.id)) {
+              return;
+            }
+            const saved = await commitAudioChange({
+              ...source,
+              groups: (source.groups ?? []).filter(
+                item => item.id !== group.id,
+              ),
+            });
+            if (saved) {
+              setCollapsedGroups(previous =>
+                previous.filter(id => id !== group.id),
+              );
+              setGroupRepeats(previous => {
+                const next = { ...previous };
+                delete next[group.id];
+                return next;
+              });
+            }
+          },
+        },
+      ],
+    );
+  }
+
   function playGroup(group: FolderAudioGroup) {
     if (activeGroupId === group.id && current !== null) {
       stop();
@@ -1333,6 +1372,11 @@ function AudioQuestions() {
                       )
                     }
                     onPlay={() => playGroup(group)}
+                    onDelete={
+                      library.groups?.some(item => item.id === group.id)
+                        ? () => confirmDeleteGroup(group)
+                        : undefined
+                    }
                     repeat={{
                       ...config,
                       onChangeMode: mode => update({ mode }),

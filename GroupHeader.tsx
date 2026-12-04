@@ -10,6 +10,7 @@ type Props = {
   disabled: boolean;
   onToggle: () => void;
   onPlay: () => void;
+  onDelete?: () => void;
   repeat: React.ComponentProps<typeof RepeatControls>;
 };
 export default function GroupHeader({
@@ -19,6 +20,7 @@ export default function GroupHeader({
   disabled,
   onToggle,
   onPlay,
+  onDelete,
   repeat,
 }: Props) {
   return (
@@ -36,7 +38,7 @@ export default function GroupHeader({
           <Text style={styles.meta}>{group.audios.length} audio</Text>
         </View>
       </Pressable>
-      <RepeatControls {...repeat} label={`Lặp nhóm ${group.name}`} />
+      <RepeatControls {...repeat} compact label={`Lặp nhóm ${group.name}`} />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${playing ? 'Dừng' : 'Phát'} nhóm ${group.name}`}
@@ -49,6 +51,21 @@ export default function GroupHeader({
       >
         <Text style={styles.playIcon}>{playing ? '■' : '▶'}</Text>
       </Pressable>
+      {onDelete && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Xóa nhóm ${group.name}`}
+          disabled={disabled}
+          onPress={onDelete}
+          hitSlop={4}
+          style={interactiveStyle([
+            styles.deleteButton,
+            disabled && styles.disabled,
+          ])}
+        >
+          <Text style={styles.deleteIcon}>×</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -71,13 +88,22 @@ const styles = StyleSheet.create({
   meta: { fontSize: 12, color: theme.muted, marginTop: 3 },
   chevron: { fontSize: 24, color: theme.primary },
   play: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: theme.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playIcon: { color: theme.surface, fontSize: 18 },
+  playIcon: { color: theme.surface, fontSize: 14 },
+  deleteButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FBE9EC',
+  },
+  deleteIcon: { color: theme.danger, fontSize: 23, lineHeight: 26 },
   disabled: { opacity: 0.45 },
 });

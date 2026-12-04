@@ -16,6 +16,7 @@ import { theme, interactiveStyle } from './theme';
 export type RepeatMode = 'off' | 'infinite' | 'duration' | 'count';
 type Props = {
   label?: string;
+  compact?: boolean;
   mode: RepeatMode;
   count: number;
   minutes: number;
@@ -76,11 +77,18 @@ export default function RepeatControls(props: Props) {
         }}
         style={interactiveStyle([
           styles.trigger,
+          props.compact && styles.compactTrigger,
           mode !== 'off' && styles.enabledTrigger,
           disabled && styles.disabled,
         ])}
       >
-        <Text style={[styles.icon, mode !== 'off' && styles.activeIcon]}>
+        <Text
+          style={[
+            styles.icon,
+            props.compact && styles.compactIcon,
+            mode !== 'off' && styles.activeIcon,
+          ]}
+        >
           ↻
         </Text>
       </Pressable>
@@ -228,6 +236,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  compactTrigger: { width: 34, height: 34, borderRadius: 10 },
+  compactIcon: { fontSize: 21, lineHeight: 24 },
   active: { backgroundColor: theme.primarySoft },
   activeIcon: { color: theme.surface },
   icon: { color: theme.primary, fontSize: 26, lineHeight: 28 },
