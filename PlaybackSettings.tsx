@@ -80,9 +80,6 @@ export default function PlaybackSettings({
         <Text numberOfLines={2} style={styles.settingValue}>
           {summary}
         </Text>
-        <Text accessible={false} style={styles.chevron}>
-          ›
-        </Text>
       </Pressable>
       <Modal
         visible={settingsExpanded}

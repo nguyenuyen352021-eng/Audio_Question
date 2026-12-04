@@ -18,7 +18,54 @@ export type AudioQuestion = {
   markingStatus?: MarkingStatus;
 };
 export type AudioFolder = { id: string; name: string };
-export type AudioLibrary = { audios: AudioQuestion[]; folders: AudioFolder[] };
+export type AudioGroup = {
+  id: string;
+  name: string;
+  folderId: string | null;
+  audioIds: string[];
+};
+export type AudioLibrary = {
+  audios: AudioQuestion[];
+  folders: AudioFolder[];
+  groups?: AudioGroup[];
+};
+
+export type FolderAudioGroup = {
+  id: string;
+  name: string;
+  audios: AudioQuestion[];
+};
+export function folderAudioGroups(
+  library: AudioLibrary,
+  folderId: string | null,
+): FolderAudioGroup[] {
+  const custom = (library.groups ?? [])
+    .filter(group => group.folderId === folderId)
+    .map(group => ({
+      id: group.id,
+      name: group.name,
+      audios: group.audioIds.flatMap(id =>
+        library.audios.filter(audio => audio.id === id),
+      ),
+    }));
+  const days = new Map<string, AudioQuestion[]>();
+  for (const audio of library.audios) {
+    if (audio.folderId !== folderId) {
+      continue;
+    }
+    days.set(audio.addedOn, [...(days.get(audio.addedOn) ?? []), audio]);
+  }
+  return [
+    ...Array.from(days)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([day, audios]) => ({
+        id: `day-${folderId ?? '__unfiled__'}-${day}`,
+        name: day.split('-').reverse().join('/'),
+        audios,
+      })),
+    ...custom,
+  ];
+}
 
 export function localDay(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
@@ -49,6 +96,20 @@ export function parseLibrary(raw: string): AudioLibrary {
         typeof folder.id === 'string' &&
         typeof folder.name === 'string',
     ) ||
+    (value.groups !== undefined &&
+      (!Array.isArray(value.groups) ||
+        !value.groups.every(
+          (group: AudioGroup) =>
+            group &&
+            typeof group.id === 'string' &&
+            typeof group.name === 'string' &&
+            (group.folderId === null ||
+              value.folders.some(
+                (folder: AudioFolder) => folder.id === group.folderId,
+              )) &&
+            Array.isArray(group.audioIds) &&
+            group.audioIds.every(id => typeof id === 'string'),
+        ))) ||
     !value.audios.every(
       (audio: AudioQuestion) =>
         isAudio(audio) &&

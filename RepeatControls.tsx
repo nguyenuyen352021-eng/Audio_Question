@@ -15,6 +15,7 @@ import { theme, interactiveStyle } from './theme';
 
 export type RepeatMode = 'off' | 'infinite' | 'duration' | 'count';
 type Props = {
+  label?: string;
   mode: RepeatMode;
   count: number;
   minutes: number;
@@ -64,7 +65,7 @@ export default function RepeatControls(props: Props) {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Lặp danh sách"
+        accessibilityLabel={props.label ?? 'Lặp danh sách'}
         accessibilityValue={{ text: summary }}
         accessibilityState={{ selected: mode !== 'off', disabled }}
         disabled={disabled}

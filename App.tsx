@@ -32,6 +32,8 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import GroupHeader from './GroupHeader';
+import CreateGroupModal from './CreateGroupModal';
 import FormScreen from './FormScreen';
 import PlaybackSettings from './PlaybackSettings';
 import RepeatControls, { type RepeatMode } from './RepeatControls';
@@ -44,6 +46,8 @@ import FolderRow from './FolderRow';
 
 import {
   MARKING_LABELS,
+  folderAudioGroups,
+  type FolderAudioGroup,
   type MarkingStatus,
   type PlaybackBreakMode,
   LIBRARY_KEY,
@@ -59,6 +63,16 @@ function AudioQuestions() {
   const [library, setLibrary] = useState<AudioLibrary>({
     audios: [],
     folders: [],
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [createGroupVisible, setCreateGroupVisible] = useState(false);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [groupRepeats, setGroupRepeats] = useState<
+    Record<string, { mode: RepeatMode; count: number; minutes: number }>
+  >({});
+  const [activeRepeat, setActiveRepeat] = useState({
+    mode: 'off' as RepeatMode,
+    count: 1,
   });
   const [tab, setTab] = useState<'today' | 'folders'>('today');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -84,28 +98,45 @@ function AudioQuestions() {
   const folders = [
     ...library.folders,
     ...(selectedFolderId === '__unfiled__' ||
-    library.audios.some(audio => audio.folderId === null)
+    library.audios.some(audio => audio.folderId === null) ||
+    library.groups?.some(group => group.folderId === null)
       ? [{ id: '__unfiled__', name: 'Câu hỏi hôm nay' }]
       : []),
   ];
   const folderCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const audio of library.audios) {
-      const id = audio.folderId ?? '__unfiled__';
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+    for (const folderId of [
+      ...library.folders.map(folder => folder.id),
+      null,
+    ]) {
+      const ids = new Set(
+        folderAudioGroups(library, folderId).flatMap(group =>
+          group.audios.map(audio => audio.id),
+        ),
+      );
+      counts.set(folderId ?? '__unfiled__', ids.size);
     }
     return counts;
-  }, [library.audios]);
+  }, [library]);
   const selectedFolder = folders.find(folder => folder.id === selectedFolderId);
   const showingFolders = tab === 'folders' && selectedFolderId === null;
+  const audioGroups =
+    selectedFolderId === null
+      ? []
+      : folderAudioGroups(
+          library,
+          selectedFolderId === '__unfiled__' ? null : selectedFolderId,
+        );
   const audios =
     tab === 'today'
       ? library.audios.filter(audio => audio.addedOn === today)
-      : library.audios.filter(
-          audio =>
-            audio.folderId ===
-            (selectedFolderId === '__unfiled__' ? null : selectedFolderId),
-        );
+      : [
+          ...new Map(
+            audioGroups
+              .flatMap(group => group.audios)
+              .map(audio => [audio.id, audio]),
+          ).values(),
+        ];
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const mounted = useRef(true);
@@ -127,7 +158,6 @@ function AudioQuestions() {
   const [loopingAudioId, setLoopingAudioId] = useState<string | null>(null);
   const loopingAudio = useRef<string | null>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
-  const repeatEnabled = repeatMode !== 'off';
   const [repeatMinutes, setRepeatMinutes] = useState(15);
   const [repeatCount, setRepeatCount] = useState(1);
   const [playbackRound, setPlaybackRound] = useState(1);
@@ -153,6 +183,7 @@ function AudioQuestions() {
   const stop = useCallback(() => {
     loopingAudio.current = null;
     setLoopingAudioId(null);
+    setActiveGroupId(null);
     generation.current += 1;
     if (repeatTimer.current !== null) {
       clearTimeout(repeatTimer.current);
@@ -395,6 +426,7 @@ function AudioQuestions() {
       name,
     };
     await commitAudioChange({
+      ...library,
       folders: [...library.folders, folder],
       audios: library.audios.map(audio =>
         selectedIds.includes(audio.id)
@@ -482,6 +514,10 @@ function AudioQuestions() {
     setBusy(true);
     try {
       const next = {
+        ...source,
+        groups: source.groups?.filter(
+          group => group.folderId === null || !ids.has(group.folderId),
+        ),
         folders: source.folders.filter(folder => !ids.has(folder.id)),
         audios: source.audios.map(audio =>
           audio.folderId !== null && ids.has(audio.folderId)
@@ -663,7 +699,17 @@ function AudioQuestions() {
     queue: AudioQuestion[],
     mode: 'all' | 'single',
     loopSingle = false,
+    groupPlayback?: {
+      id: string;
+      mode: RepeatMode;
+      count: number;
+      minutes: number;
+    },
   ) {
+    const queueRepeatMode = groupPlayback?.mode ?? repeatMode;
+    const queueRepeatCount = groupPlayback?.count ?? repeatCount;
+    const queueRepeatMinutes = groupPlayback?.minutes ?? repeatMinutes;
+    const queueRepeatEnabled = queueRepeatMode !== 'off';
     if (!queue.length || loadFailed || operation.current) {
       return;
     }
@@ -671,7 +717,7 @@ function AudioQuestions() {
       !loopSingle &&
       playbackBreakMode !== 'marking_based' &&
       (queue.length > 1 ||
-        (mode === 'all' && repeatEnabled) ||
+        (mode === 'all' && queueRepeatEnabled) ||
         playbackBreakMode === 'hybrid') &&
       gap === 'custom' &&
       !validCustomGap
@@ -687,18 +733,20 @@ function AudioQuestions() {
       loopingAudio.current = queue[0].id;
       setLoopingAudioId(queue[0].id);
     }
+    setActiveGroupId(groupPlayback?.id ?? null);
+    setActiveRepeat({ mode: queueRepeatMode, count: queueRepeatCount });
     setPlayMode(mode);
     setFinished(false);
     Sound.setCategory('Playback');
     const totalRounds =
-      mode !== 'all' || !repeatEnabled
+      mode !== 'all' || !queueRepeatEnabled
         ? 1
-        : repeatMode === 'count'
-        ? repeatCount + 1
+        : queueRepeatMode === 'count'
+        ? queueRepeatCount + 1
         : Infinity;
     const repeatDeadline =
-      mode === 'all' && repeatMode === 'duration'
-        ? Date.now() + repeatMinutes * 60000
+      mode === 'all' && queueRepeatMode === 'duration'
+        ? Date.now() + queueRepeatMinutes * 60000
         : null;
     const finishTimedRepeat = () => {
       stop();
@@ -707,7 +755,7 @@ function AudioQuestions() {
     if (repeatDeadline !== null) {
       repeatTimer.current = setTimeout(
         finishTimedRepeat,
-        repeatMinutes * 60000,
+        queueRepeatMinutes * 60000,
       );
     }
     let round = 1;
@@ -733,6 +781,7 @@ function AudioQuestions() {
       if (index === queue.length) {
         player.current = null;
         setCurrent(null);
+        setActiveGroupId(null);
         setFinished(true);
         return;
       }
@@ -938,9 +987,11 @@ function AudioQuestions() {
         }/${current?.total ?? audios.length}`
       : current !== null
       ? `Đang phát ${current.index + 1}/${current.total}${
-          playMode === 'all' && repeatEnabled
+          playMode === 'all' && activeRepeat.mode !== 'off'
             ? ` · Lượt ${playbackRound}${
-                repeatMode === 'count' ? `/${repeatCount + 1}` : ''
+                activeRepeat.mode === 'count'
+                  ? `/${activeRepeat.count + 1}`
+                  : ''
               }`
             : ''
         }`
@@ -949,6 +1000,41 @@ function AudioQuestions() {
         ? 'Đã phát xong audio'
         : 'Đã phát hết danh sách'
       : `${audios.length} audio · Phát theo thứ tự danh sách`;
+
+  function playGroup(group: FolderAudioGroup) {
+    if (activeGroupId === group.id && current !== null) {
+      stop();
+      return;
+    }
+    const config = groupRepeats[group.id] ?? {
+      mode: 'off' as RepeatMode,
+      count: 1,
+      minutes: 15,
+    };
+    playQueue(group.audios, 'all', false, { id: group.id, ...config });
+  }
+
+  const audioRows: (
+    | { kind: 'group'; group: FolderAudioGroup; id: string }
+    | { kind: 'audio'; audio: AudioQuestion; id: string; index: number }
+  )[] = selectedFolder
+    ? audioGroups.flatMap(group => [
+        { kind: 'group' as const, group, id: group.id },
+        ...(collapsedGroups.includes(group.id) && !selecting
+          ? []
+          : group.audios.map((audio, index) => ({
+              kind: 'audio' as const,
+              audio,
+              id: `${group.id}-${audio.id}`,
+              index,
+            }))),
+      ])
+    : audios.map((audio, index) => ({
+        kind: 'audio',
+        audio,
+        id: audio.id,
+        index,
+      }));
 
   const repeatControl = (
     <RepeatControls
@@ -1160,24 +1246,50 @@ function AudioQuestions() {
           )}
           <FlatList
             style={styles.flex}
-            data={audios}
+            data={audioRows}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             keyExtractor={item => item.id}
             ListHeaderComponent={
-              audios.length && !selecting ? (
-                <PlaybackSettings
-                  playbackBreakMode={playbackBreakMode}
-                  changeBreakMode={changeBreakMode}
-                  gap={gap}
-                  setGap={setGap}
-                  customGap={customGap}
-                  setCustomGap={setCustomGap}
-                  gapUnit={gapUnit}
-                  setGapUnit={setGapUnit}
-                  validCustomGap={validCustomGap}
-                  disabled={current !== null}
-                />
+              (audios.length || selectedFolder) && !selecting ? (
+                <View style={styles.settingsRow}>
+                  <View style={styles.rowContent}>
+                    <PlaybackSettings
+                      playbackBreakMode={playbackBreakMode}
+                      changeBreakMode={changeBreakMode}
+                      gap={gap}
+                      setGap={setGap}
+                      customGap={customGap}
+                      setCustomGap={setCustomGap}
+                      gapUnit={gapUnit}
+                      setGapUnit={setGapUnit}
+                      validCustomGap={validCustomGap}
+                      disabled={current !== null}
+                    />
+                  </View>
+                  {selectedFolder && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Thao tác nhóm"
+                      disabled={busy || loadFailed}
+                      onPress={() =>
+                        Alert.alert('Thao tác nhóm', undefined, [
+                          {
+                            text: 'Tạo nhóm mới',
+                            onPress: () => {
+                              stop();
+                              setCreateGroupVisible(true);
+                            },
+                          },
+                          { text: 'Hủy', style: 'cancel' },
+                        ])
+                      }
+                      style={interactiveStyle(styles.moreGroupButton)}
+                    >
+                      <Text style={styles.moreGroupIcon}>⋯</Text>
+                    </Pressable>
+                  )}
+                </View>
               ) : undefined
             }
             contentContainerStyle={
@@ -1194,33 +1306,80 @@ function AudioQuestions() {
                 description="Chọn tệp MP3 trên máy để bắt đầu luyện nghe."
               />
             }
-            renderItem={({ item, index }) => (
-              <AudioRow
-                audio={item}
-                index={index}
-                playing={current?.id === item.id}
-                looping={loopingAudioId === item.id}
-                onLoop={() => toggleAudioLoop(item)}
-                waiting={remaining !== null}
-                selecting={selecting}
-                selected={selectedIds.includes(item.id)}
-                revealed={revealedId === item.id}
-                disabled={busy || loadFailed}
-                onReveal={open => setRevealedId(open ? item.id : null)}
-                onToggle={() => toggleAudio(item.id)}
-                onSelect={() => selectAudio(item.id)}
-                onPlay={() =>
-                  current?.id === item.id ? stop() : playQueue([item], 'single')
-                }
-                onEdit={() => {
-                  setRevealedId(null);
-                  setAudioError('');
-                  setEditingAudioId(item.id);
-                  setAudioName(item.name);
-                }}
-                onDelete={() => deleteAudios([item.id])}
-              />
-            )}
+            renderItem={({ item: row }) => {
+              if (row.kind === 'group') {
+                const group = row.group;
+                const config = groupRepeats[group.id] ?? {
+                  mode: 'off' as RepeatMode,
+                  count: 1,
+                  minutes: 15,
+                };
+                const update = (change: Partial<typeof config>) =>
+                  setGroupRepeats(previous => ({
+                    ...previous,
+                    [group.id]: { ...config, ...change },
+                  }));
+                return (
+                  <GroupHeader
+                    group={group}
+                    collapsed={collapsedGroups.includes(group.id) && !selecting}
+                    playing={activeGroupId === group.id && current !== null}
+                    disabled={busy || loadFailed || selecting}
+                    onToggle={() =>
+                      setCollapsedGroups(previous =>
+                        previous.includes(group.id)
+                          ? previous.filter(id => id !== group.id)
+                          : [...previous, group.id],
+                      )
+                    }
+                    onPlay={() => playGroup(group)}
+                    repeat={{
+                      ...config,
+                      onChangeMode: mode => update({ mode }),
+                      onChangeCount: count => update({ count }),
+                      onChangeMinutes: minutes => update({ minutes }),
+                      disabled:
+                        busy ||
+                        loadFailed ||
+                        selecting ||
+                        current !== null ||
+                        !group.audios.length,
+                    }}
+                  />
+                );
+              }
+              const item = row.audio;
+              const index = row.index;
+              return (
+                <AudioRow
+                  audio={item}
+                  index={index}
+                  playing={current?.id === item.id}
+                  looping={loopingAudioId === item.id}
+                  onLoop={() => toggleAudioLoop(item)}
+                  waiting={remaining !== null}
+                  selecting={selecting}
+                  selected={selectedIds.includes(item.id)}
+                  revealed={revealedId === item.id}
+                  disabled={busy || loadFailed}
+                  onReveal={open => setRevealedId(open ? item.id : null)}
+                  onToggle={() => toggleAudio(item.id)}
+                  onSelect={() => selectAudio(item.id)}
+                  onPlay={() =>
+                    current?.id === item.id
+                      ? stop()
+                      : playQueue([item], 'single')
+                  }
+                  onEdit={() => {
+                    setRevealedId(null);
+                    setAudioError('');
+                    setEditingAudioId(item.id);
+                    setAudioName(item.name);
+                  }}
+                  onDelete={() => deleteAudios([item.id])}
+                />
+              );
+            }}
           />
           {selecting ? (
             <View style={styles.footer}>
@@ -1384,6 +1543,45 @@ function AudioQuestions() {
             onNavigate={changePage}
           />
         </SafeAreaView>
+      )}
+      {createGroupVisible && selectedFolder && (
+        <CreateGroupModal
+          library={library}
+          folderId={
+            selectedFolderId === '__unfiled__' ? null : selectedFolderId
+          }
+          onClose={() => setCreateGroupVisible(false)}
+          onSave={async (name, ids, additions) => {
+            const source = libraryRef.current;
+            const targetFolder =
+              selectedFolderId === '__unfiled__' ? null : selectedFolderId;
+            if (
+              (source.groups ?? []).some(
+                group =>
+                  group.folderId === targetFolder &&
+                  group.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+              )
+            ) {
+              Alert.alert('Tên nhóm đã tồn tại', 'Vui lòng chọn tên khác.');
+              return false;
+            }
+            return commitAudioChange({
+              ...source,
+              audios: [...source.audios, ...additions],
+              groups: [
+                ...(source.groups ?? []),
+                {
+                  id: `group-${Date.now()}-${Math.random()
+                    .toString(36)
+                    .slice(2)}`,
+                  name,
+                  folderId: targetFolder,
+                  audioIds: ids,
+                },
+              ],
+            });
+          }}
+        />
       )}
       <FolderActionsModal
         visible={folderActionsVisible}
@@ -1763,6 +1961,14 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  settingsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  moreGroupButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreGroupIcon: { color: theme.primary, fontSize: 26 },
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
