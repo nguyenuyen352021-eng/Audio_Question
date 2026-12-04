@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme, interactiveStyle } from './theme';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type Tab = 'today' | 'folders';
 type Props = {
@@ -24,37 +25,40 @@ export default function BottomNavigation({
   onNavigate,
 }: Props) {
   return (
-    <View accessibilityRole="tablist" style={styles.bar}>
-      {tabs.map(tab => (
-        <Pressable
-          key={tab.id}
-          accessibilityRole="tab"
-          accessibilityLabel={tab.accessibilityLabel}
-          accessibilityState={{ selected: selected === tab.id, disabled }}
-          disabled={disabled}
-          onPress={() => onNavigate(tab.id)}
-          style={interactiveStyle([
-            styles.tab,
-            selected === tab.id && styles.selected,
-          ])}
-        >
-          <Text
-            accessible={false}
-            style={[styles.icon, selected === tab.id && styles.selectedText]}
+    <SafeAreaView edges={['bottom']} style={styles.safeArea}>
+      <View accessibilityRole="tablist" style={styles.bar}>
+        {tabs.map(tab => (
+          <Pressable
+            key={tab.id}
+            accessibilityRole="tab"
+            accessibilityLabel={tab.accessibilityLabel}
+            accessibilityState={{ selected: selected === tab.id, disabled }}
+            disabled={disabled}
+            onPress={() => onNavigate(tab.id)}
+            style={interactiveStyle([
+              styles.tab,
+              selected === tab.id && styles.selected,
+            ])}
           >
-            {tab.icon}
-          </Text>
-          <Text
-            style={[styles.label, selected === tab.id && styles.selectedText]}
-          >
-            {tab.label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+            <Text
+              accessible={false}
+              style={[styles.icon, selected === tab.id && styles.selectedText]}
+            >
+              {tab.icon}
+            </Text>
+            <Text
+              style={[styles.label, selected === tab.id && styles.selectedText]}
+            >
+              {tab.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </SafeAreaView>
   );
 }
 const styles = StyleSheet.create({
+  safeArea: { backgroundColor: theme.surface },
   bar: {
     flexDirection: 'row',
     gap: 8,

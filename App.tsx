@@ -1278,6 +1278,7 @@ function AudioQuestions() {
       <StatusBar barStyle="dark-content" />
       {selectedFolder ? (
         <FolderDetailScreen
+          footerVisible={selecting || current !== null || finished}
           title={selectedFolder.name}
           disabled={busy || loadFailed}
           onBack={() => changePage('folders')}
@@ -1303,7 +1304,7 @@ function AudioQuestions() {
           {pageContent}
         </FolderDetailScreen>
       ) : (
-        <SafeAreaView style={styles.screen}>
+        <SafeAreaView edges={['top', 'left', 'right']} style={styles.screen}>
           <View style={styles.header}>
             <Text style={styles.eyebrow}>BỘ SƯU TẬP CỦA BẠN</Text>
             <View style={styles.headerTitleRow}>

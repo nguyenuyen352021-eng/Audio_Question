@@ -6,17 +6,27 @@ import { theme } from './theme';
 
 type Props = React.ComponentProps<typeof FolderDetailHeader> & {
   children: React.ReactNode;
+  footerVisible?: boolean;
 };
 
 // A standalone detail screen. Navigation back to the library stays in its header.
-export default function FolderDetailScreen({ children, ...header }: Props) {
+export default function FolderDetailScreen({
+  children,
+  footerVisible = false,
+  ...header
+}: Props) {
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.screen}>
       <FolderDetailHeader {...header} />
       {children}
+      <SafeAreaView
+        edges={['bottom']}
+        style={footerVisible ? styles.footerInset : undefined}
+      />
     </SafeAreaView>
   );
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: theme.background },
+  footerInset: { backgroundColor: theme.surface },
 });
