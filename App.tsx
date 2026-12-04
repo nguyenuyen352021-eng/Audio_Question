@@ -34,6 +34,7 @@ import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
 import FormScreen from './FormScreen';
 import PlaybackSettings from './PlaybackSettings';
+import RepeatControls, { type RepeatMode } from './RepeatControls';
 import EmptyState from './EmptyState';
 import BottomNavigation from './BottomNavigation';
 import FolderDetailScreen from './FolderDetailScreen';
@@ -123,10 +124,16 @@ function AudioQuestions() {
     total: number;
   } | null>(null);
   const [finished, setFinished] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const repeatEnabled = repeatMode !== 'off';
+  const [repeatMinutes, setRepeatMinutes] = useState(15);
+  const [repeatCount, setRepeatCount] = useState(1);
+  const [playbackRound, setPlaybackRound] = useState(1);
   const [gap, setGap] = useState<number | 'custom'>(0);
   const [customGap, setCustomGap] = useState('');
   const [gapUnit, setGapUnit] = useState<'seconds' | 'minutes'>('seconds');
   const [remaining, setRemaining] = useState<number | null>(null);
+  const repeatTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const waitTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const customSeconds =
     Number(customGap.trim().replace(',', '.')) *
@@ -143,6 +150,10 @@ function AudioQuestions() {
 
   const stop = useCallback(() => {
     generation.current += 1;
+    if (repeatTimer.current !== null) {
+      clearTimeout(repeatTimer.current);
+      repeatTimer.current = null;
+    }
     if (waitTimer.current !== null) {
       clearInterval(waitTimer.current);
       waitTimer.current = null;
@@ -198,6 +209,10 @@ function AudioQuestions() {
       markCurrent.current = null;
       clearInterval(dateTimer);
       generation.current += 1;
+      if (repeatTimer.current !== null) {
+        clearTimeout(repeatTimer.current);
+        repeatTimer.current = null;
+      }
       if (waitTimer.current !== null) {
         clearInterval(waitTimer.current);
       }
@@ -646,7 +661,9 @@ function AudioQuestions() {
     }
     if (
       playbackBreakMode !== 'marking_based' &&
-      (queue.length > 1 || playbackBreakMode === 'hybrid') &&
+      (queue.length > 1 ||
+        (mode === 'all' && repeatEnabled) ||
+        playbackBreakMode === 'hybrid') &&
       gap === 'custom' &&
       !validCustomGap
     ) {
@@ -660,7 +677,33 @@ function AudioQuestions() {
     setPlayMode(mode);
     setFinished(false);
     Sound.setCategory('Playback');
+    const totalRounds =
+      mode !== 'all' || !repeatEnabled
+        ? 1
+        : repeatMode === 'count'
+        ? repeatCount + 1
+        : Infinity;
+    const repeatDeadline =
+      mode === 'all' && repeatMode === 'duration'
+        ? Date.now() + repeatMinutes * 60000
+        : null;
+    const finishTimedRepeat = () => {
+      stop();
+      setFinished(true);
+    };
+    if (repeatDeadline !== null) {
+      repeatTimer.current = setTimeout(
+        finishTimedRepeat,
+        repeatMinutes * 60000,
+      );
+    }
+    let round = 1;
+    setPlaybackRound(round);
     const playNext = (index: number) => {
+      if (repeatDeadline !== null && Date.now() >= repeatDeadline) {
+        finishTimedRepeat();
+        return;
+      }
       const token = ++generation.current;
       if (waitTimer.current !== null) {
         clearInterval(waitTimer.current);
@@ -669,6 +712,11 @@ function AudioQuestions() {
       markCurrent.current = null;
       setMarkingAudio(null);
       setRemaining(null);
+      if (index === queue.length && round < totalRounds) {
+        round += 1;
+        setPlaybackRound(round);
+        index = 0;
+      }
       if (index === queue.length) {
         player.current = null;
         setCurrent(null);
@@ -754,8 +802,12 @@ function AudioQuestions() {
             playNext(index + 1);
           }
         };
-        // Time-only playback retains its existing behavior for the final question.
-        if (playbackBreakMode === 'time_based' && index + 1 === queue.length) {
+        // Skip the final break only when there is no next round.
+        if (
+          playbackBreakMode === 'time_based' &&
+          index + 1 === queue.length &&
+          round === totalRounds
+        ) {
           advance();
           return;
         }
@@ -852,16 +904,36 @@ function AudioQuestions() {
 
   const playbackStatus =
     remaining !== null
-      ? `Nghỉ ${remaining} giây · Tiếp theo: câu ${(current?.index ?? 0) + 2}/${
-          current?.total ?? audios.length
-        }`
+      ? `Nghỉ ${remaining} giây · Tiếp theo: câu ${
+          (((current?.index ?? 0) + 1) % (current?.total ?? audios.length)) + 1
+        }/${current?.total ?? audios.length}`
       : current !== null
-      ? `Đang phát ${current.index + 1}/${current.total}`
+      ? `Đang phát ${current.index + 1}/${current.total}${
+          playMode === 'all' && repeatEnabled
+            ? ` · Lượt ${playbackRound}${
+                repeatMode === 'count' ? `/${repeatCount + 1}` : ''
+              }`
+            : ''
+        }`
       : finished
       ? playMode === 'single'
         ? 'Đã phát xong audio'
         : 'Đã phát hết danh sách'
       : `${audios.length} audio · Phát theo thứ tự danh sách`;
+
+  const repeatControl = (
+    <RepeatControls
+      mode={repeatMode}
+      onChangeMode={setRepeatMode}
+      minutes={repeatMinutes}
+      onChangeMinutes={setRepeatMinutes}
+      count={repeatCount}
+      onChangeCount={setRepeatCount}
+      disabled={
+        busy || current !== null || loadFailed || selecting || !audios.length
+      }
+    />
+  );
 
   const pageContent = (
     <>
@@ -972,6 +1044,7 @@ function AudioQuestions() {
               <Text style={[styles.fileName, styles.rowContent]}>
                 {audios.length} audio trong thư mục
               </Text>
+              {repeatControl}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={
@@ -1215,6 +1288,7 @@ function AudioQuestions() {
               </Text>
               {tab === 'today' && (
                 <View style={styles.headerActions}>
+                  {repeatControl}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={
