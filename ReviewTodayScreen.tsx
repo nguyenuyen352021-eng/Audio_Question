@@ -1,3 +1,4 @@
+import RandomPlaybackButton from './RandomPlaybackButton';
 import React from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import AudioRow from './AudioRow';
@@ -16,6 +17,8 @@ type Props = {
   onReveal: (id: string | null) => void;
   onPlay: (audio: AudioQuestion) => void;
   onPlayAll: () => void;
+  onRandom: () => void;
+  randomPlaying: boolean;
   onStop: () => void;
   onOpen: (audio: AudioQuestion) => void;
   onEdit: (audio: AudioQuestion) => void;
@@ -63,6 +66,13 @@ export default function ReviewTodayScreen(props: Props) {
               {props.currentId ? 'Dừng phát' : 'Phát toàn bộ'}
             </Text>
           </Pressable>
+          <RandomPlaybackButton
+            disabled={
+              props.disabled || props.currentId !== null || !props.audios.length
+            }
+            active={props.randomPlaying}
+            onPress={props.onRandom}
+          />
           <Text accessibilityLiveRegion="polite" style={styles.hint}>
             {props.status}
           </Text>

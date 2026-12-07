@@ -204,3 +204,10 @@ Trong tab SRS, **Phát toàn bộ** chụp danh sách cần ôn hiện tại và
 - Nếu phát audio lỗi/gián đoạn, không tạo đánh giá SRS. Câu hỏi vẫn đến hạn để thử lại.
 
 Tính lịch, kiểm tra ngày nhập và mặc định timeout nằm trong `srs.ts`; giao diện danh sách và modal lần lượt ở `ReviewTodayScreen.tsx` và `SrsReviewModal.tsx`. Kiểm thử riêng trong `__tests__/srs.test.ts` và `__tests__/srsPlayback.test.tsx` bao gồm lịch qua tháng/năm, dữ liệu cũ, hơn 500 câu, timer, lỗi lưu và việc hủy phát.
+
+
+### Phát ngẫu nhiên
+
+Chi tiết thư mục và tab **Câu hỏi hôm nay** có nút **Phát ngẫu nhiên**. Mỗi lần bấm tạo một bản xáo trộn của danh sách hiện tại; mỗi audio phát đúng một lần, kể cả khi audio có mặt trong nhiều nhóm. Phát hết danh sách thì dừng, không áp dụng lặp danh sách cho lượt random. Cài đặt lặp đã chọn vẫn được giữ cho lượt phát thông thường.
+
+Khoảng dừng và cách chuyển câu vẫn theo **Cài đặt phát** đã chọn. Trong tab SRS, sau mỗi audio vẫn mở modal đánh giá/lưu lịch như khi Phát toàn bộ. Nút Dừng và việc đổi trang hủy hàng đợi cùng timer như luồng phát hiện có. Không thay đổi thứ tự lưu của thư viện.

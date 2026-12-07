@@ -1,3 +1,5 @@
+import { randomAudioQueue } from './randomPlayback';
+import RandomPlaybackButton from './RandomPlaybackButton';
 import AppIcon from './AppIcon';
 import React, {
   useCallback,
@@ -185,6 +187,7 @@ function AudioQuestions() {
   const markCurrent = useRef<((status: MarkingStatus) => Promise<void>) | null>(
     null,
   );
+  const [randomPlaying, setRandomPlaying] = useState(false);
   const [playMode, setPlayMode] = useState<'all' | 'single'>('all');
   const [pending, setPending] = useState<DocumentPickerResponse[]>([]);
   const [busy, setBusy] = useState(true);
@@ -223,6 +226,7 @@ function AudioQuestions() {
     loopingAudio.current = null;
     setLoopingAudioId(null);
     setActiveGroupId(null);
+    setRandomPlaying(false);
     generation.current += 1;
     if (repeatTimer.current !== null) {
       clearTimeout(repeatTimer.current);
@@ -979,14 +983,14 @@ function AudioQuestions() {
       count: number;
       minutes: number;
     },
+    randomPlayback = false,
   ) {
     const srsSession = tab === 'review' && !loopSingle;
     const queueBreakMode =
       groupPlayback?.id === 'tts' ? 'time_based' : playbackBreakMode;
     const queueGapSeconds = groupPlayback?.id === 'tts' ? 0 : gapSeconds;
-    const queueRepeatMode = srsSession
-      ? 'off'
-      : groupPlayback?.mode ?? repeatMode;
+    const queueRepeatMode =
+      srsSession || randomPlayback ? 'off' : groupPlayback?.mode ?? repeatMode;
     const queueRepeatCount = groupPlayback?.count ?? repeatCount;
     const queueRepeatMinutes = groupPlayback?.minutes ?? repeatMinutes;
     const queueRepeatEnabled = queueRepeatMode !== 'off';
@@ -1018,6 +1022,7 @@ function AudioQuestions() {
     setActiveGroupId(groupPlayback?.id ?? null);
     setActiveRepeat({ mode: queueRepeatMode, count: queueRepeatCount });
     setPlayMode(mode);
+    setRandomPlaying(randomPlayback);
     setFinished(false);
     Sound.setCategory('Playback');
     const totalRounds =
@@ -1067,6 +1072,7 @@ function AudioQuestions() {
         setCurrent(null);
         setActiveGroupId(null);
         setFinished(true);
+        setRandomPlaying(false);
         return;
       }
       const audio = queue[index];
@@ -1285,6 +1291,13 @@ function AudioQuestions() {
     playNext(0);
   }
 
+  function playRandom() {
+    if (busy || loadFailed || operation.current || current !== null) {
+      return;
+    }
+    playQueue(randomAudioQueue(audios), 'all', false, undefined, true);
+  }
+
   function toggleAudioLoop(audio: AudioQuestion) {
     if (busy || loadFailed || operation.current) {
       return;
@@ -1327,7 +1340,9 @@ function AudioQuestions() {
           (((current?.index ?? 0) + 1) % (current?.total ?? audios.length)) + 1
         }/${current?.total ?? audios.length}`
       : current !== null
-      ? `Đang phát ${current.index + 1}/${current.total}${
+      ? `Đang phát ${randomPlaying ? 'ngẫu nhiên ' : ''}${current.index + 1}/${
+          current.total
+        }${
           playMode === 'all' && activeRepeat.mode !== 'off'
             ? ` · Lượt ${playbackRound}${
                 activeRepeat.mode === 'count'
@@ -1467,6 +1482,8 @@ function AudioQuestions() {
           onReveal={setRevealedId}
           onPlay={audio => playQueue([audio], 'single')}
           onPlayAll={() => playQueue(audios, 'all')}
+          onRandom={playRandom}
+          randomPlaying={randomPlaying}
           onStop={stop}
           onOpen={audio => {
             stop();
@@ -1665,6 +1682,17 @@ function AudioQuestions() {
                   color={theme.surface}
                 />
               </Pressable>
+            </View>
+          )}
+          {selectedFolder && !selecting && (
+            <View style={styles.randomToolbar}>
+              <RandomPlaybackButton
+                disabled={
+                  busy || loadFailed || current !== null || !audios.length
+                }
+                active={randomPlaying}
+                onPress={playRandom}
+              />
             </View>
           )}
           {!!audios.length && (!selectedFolder || selecting) && (
@@ -2474,6 +2502,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  randomToolbar: { paddingHorizontal: 20, paddingBottom: 12 },
   settingsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   moreGroupButton: {
     width: 48,

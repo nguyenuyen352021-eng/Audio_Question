@@ -73,6 +73,7 @@ async function press(label: string) {
     .findAll(
       node =>
         node.props.accessibilityRole === 'button' ||
+        node.props.accessibilityRole === 'radio' ||
         node.props.accessibilityRole === 'tab',
     )
     .find(
@@ -414,4 +415,98 @@ test('persisted future reviews stay out of today after reopening the application
   expect(
     tree.root.findAllByProps({ accessibilityLabel: 'Audio Câu 2.mp3' }).length,
   ).toBeGreaterThan(0);
+});
+
+test('review random mode plays every question once and retains the SRS assessment flow', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  try {
+    const library = fixture();
+    library.audios.push({
+      ...library.audios[0],
+      id: '3',
+      name: 'Câu 3.mp3',
+      fileName: '3.mp3',
+      uri: 'file:///documents/3.mp3',
+    });
+    await load(library);
+    await press('Phát ngẫu nhiên');
+    for (let index = 0; index < 3; index += 1) {
+      await finish(index);
+      await press('Lưu đánh giá và tiếp tục');
+    }
+    expect(
+      jest.mocked(Sound).mock.calls.map(call => call[0].split('/').at(-1)),
+    ).toEqual(['2.mp3', '3.mp3', '1.mp3']);
+    expect(persisted().audios.map(audio => audio.reviewCount)).toEqual([
+      1, 1, 1,
+    ]);
+    await advance(120000);
+    expect(Sound).toHaveBeenCalledTimes(3);
+  } finally {
+    random.mockRestore();
+  }
+});
+
+test('folder random mode respects timed breaks and stops after one pass despite infinite repeat settings', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+  try {
+    const library = fixture();
+    library.folders = [{ id: 'f', name: 'Luyện nghe' }];
+    library.audios = library.audios.map(audio => ({ ...audio, folderId: 'f' }));
+    library.groups = [
+      { id: 'g', name: 'Nhóm khác', folderId: 'f', audioIds: ['1'] },
+    ];
+    await load(library);
+    await press('Thư mục');
+    await press('Mở thư mục Luyện nghe');
+    await configure();
+    await press('Lặp danh sách');
+    await press('Lặp vô hạn');
+    await press('Lưu cài đặt lặp');
+    await press('Phát ngẫu nhiên');
+    await finish(0);
+    await advance(29750);
+    expect(Sound).toHaveBeenCalledTimes(1);
+    await advance(250);
+    await finish(1);
+    await advance(120000);
+    expect(
+      jest.mocked(Sound).mock.calls.map(call => call[0].split('/').at(-1)),
+    ).toEqual(['2.mp3', '1.mp3']);
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  } finally {
+    random.mockRestore();
+  }
+});
+
+test('folder random mode waits for assessment in marking-based break mode', async () => {
+  const library = fixture();
+  library.folders = [{ id: 'f', name: 'Luyện nghe' }];
+  library.audios = library.audios.map(audio => ({ ...audio, folderId: 'f' }));
+  await load(library);
+  await press('Thư mục');
+  await press('Mở thư mục Luyện nghe');
+  await configure('30 giây', 'Theo đánh dấu');
+  await press('Phát ngẫu nhiên');
+  await finish(0);
+  await advance(120000);
+  expect(Sound).toHaveBeenCalledTimes(1);
+  await press('Đã thuộc');
+  expect(Sound).toHaveBeenCalledTimes(2);
+  await finish(1);
+  await press('Đã thuộc');
+  await advance(120000);
+  expect(Sound).toHaveBeenCalledTimes(2);
+});
+
+test('stopping random playback prevents subsequent completion from starting another question', async () => {
+  await load();
+  await press('Phát ngẫu nhiên');
+  await press('Dừng phát ôn tập');
+  await act(async () => {
+    jest.mocked(Sound).mock.calls[0][2]!('', {} as never);
+  });
+  await advance(120000);
+  expect(Sound).toHaveBeenCalledTimes(1);
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
 });
