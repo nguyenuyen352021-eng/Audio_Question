@@ -32,6 +32,7 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import AudioDetailScreen from './AudioDetailScreen';
 import TextToSpeechScreen from './TextToSpeechScreen';
 import {
   createSpeechMp3,
@@ -89,6 +90,13 @@ function AudioQuestions() {
   const [revealedFolderId, setRevealedFolderId] = useState<string | null>(null);
   const [editingAudioId, setEditingAudioId] = useState<string | null>(null);
   const [audioName, setAudioName] = useState('');
+  const [audioTranscript, setAudioTranscript] = useState('');
+  const [audioDescription, setAudioDescription] = useState('');
+  const [detailAudioId, setDetailAudioId] = useState<string | null>(null);
+  const [pendingMetadata, setPendingMetadata] = useState<
+    Record<string, { transcript?: string; description?: string }>
+  >({});
+  const detailAudio = library.audios.find(audio => audio.id === detailAudioId);
   const [folderError, setFolderError] = useState('');
   const [audioError, setAudioError] = useState('');
   const [destinationError, setDestinationError] = useState('');
@@ -282,13 +290,22 @@ function AudioQuestions() {
   );
 
   useEffect(() => {
-    if (selectedFolderId === null && !selecting && !foldersSelecting) {
+    if (
+      detailAudioId === null &&
+      selectedFolderId === null &&
+      !selecting &&
+      !foldersSelecting
+    ) {
       return;
     }
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
         if (!busy) {
+          if (detailAudioId !== null) {
+            setDetailAudioId(null);
+            return true;
+          }
           if (foldersSelecting) {
             setFoldersSelecting(false);
             setSelectedFolderIds([]);
@@ -305,7 +322,20 @@ function AudioQuestions() {
       },
     );
     return () => subscription.remove();
-  }, [selectedFolderId, selecting, foldersSelecting, busy, changePage]);
+  }, [
+    detailAudioId,
+    selectedFolderId,
+    selecting,
+    foldersSelecting,
+    busy,
+    changePage,
+  ]);
+
+  useEffect(() => {
+    if (detailAudioId !== null && !detailAudio) {
+      setDetailAudioId(null);
+    }
+  }, [detailAudioId, detailAudio]);
 
   function selectAudio(id?: string) {
     if (busy || loadFailed) {
@@ -356,6 +386,26 @@ function AudioQuestions() {
     }
   }
 
+  function openAudioEditor(audio: AudioQuestion) {
+    setRevealedId(null);
+    setAudioError('');
+    setEditingAudioId(audio.id);
+    setAudioName(audio.name);
+    setAudioTranscript(audio.transcript ?? '');
+    setAudioDescription(audio.description ?? '');
+  }
+
+  function confirmDeleteAudio(audio: AudioQuestion) {
+    Alert.alert('Xóa audio', `Xóa “${audio.name}” khỏi thư viện?`, [
+      { text: 'Hủy', style: 'cancel' },
+      {
+        text: 'Xóa',
+        style: 'destructive',
+        onPress: () => deleteAudios([audio.id]),
+      },
+    ]);
+  }
+
   async function renameAudio() {
     const name = audioName.trim();
     if (!name) {
@@ -372,7 +422,14 @@ function AudioQuestions() {
     const saved = await commitAudioChange({
       ...library,
       audios: library.audios.map(audio =>
-        audio.id === editingAudioId ? { ...audio, name } : audio,
+        audio.id === editingAudioId
+          ? {
+              ...audio,
+              name,
+              transcript: audioTranscript.trim() || undefined,
+              description: audioDescription.trim() || undefined,
+            }
+          : audio,
       ),
     });
     if (!saved) {
@@ -499,6 +556,10 @@ function AudioQuestions() {
     await commitAudioChange({
       ...library,
       audios: library.audios.filter(audio => !ids.includes(audio.id)),
+      groups: library.groups?.map(group => ({
+        ...group,
+        audioIds: group.audioIds.filter(id => !ids.includes(id)),
+      })),
     });
   }
 
@@ -730,6 +791,7 @@ function AudioQuestions() {
           'Các tệp không có đuôi .mp3 đã được bỏ qua.',
         );
       }
+      setPendingMetadata({});
       setPending(mp3s);
     } catch (error) {
       if (
@@ -773,6 +835,11 @@ function AudioQuestions() {
                 ? selectedFolderId
                 : null,
             addedOn: localDay(),
+            createdAt: Date.now(),
+            transcript:
+              pendingMetadata[file.uri]?.transcript?.trim() || undefined,
+            description:
+              pendingMetadata[file.uri]?.description?.trim() || undefined,
           });
         } else {
           failed.push(file.name!);
@@ -1241,6 +1308,7 @@ function AudioQuestions() {
                 : audios.map(audio => audio.id),
             )
           }
+          onOpen={audio => setDetailAudioId(audio.id)}
           onConvert={convertText}
           onPlay={queue =>
             playQueue(queue, queue.length === 1 ? 'single' : 'all', false, {
@@ -1583,13 +1651,9 @@ function AudioQuestions() {
                       ? stop()
                       : playQueue([item], 'single')
                   }
-                  onEdit={() => {
-                    setRevealedId(null);
-                    setAudioError('');
-                    setEditingAudioId(item.id);
-                    setAudioName(item.name);
-                  }}
-                  onDelete={() => deleteAudios([item.id])}
+                  onOpen={() => setDetailAudioId(item.id)}
+                  onEdit={() => openAudioEditor(item)}
+                  onDelete={() => confirmDeleteAudio(item)}
                 />
               );
             }}
@@ -1648,7 +1712,41 @@ function AudioQuestions() {
   return (
     <>
       <StatusBar barStyle="dark-content" />
-      {selectedFolder ? (
+      {detailAudio ? (
+        <AudioDetailScreen
+          key={detailAudio.id}
+          audio={detailAudio}
+          playing={current?.id === detailAudio.id}
+          looping={loopingAudioId === detailAudio.id}
+          disabled={busy || loadFailed}
+          player={player}
+          status={current?.id === detailAudio.id ? playbackStatus : undefined}
+          onBack={() => setDetailAudioId(null)}
+          onPlay={() =>
+            current?.id === detailAudio.id
+              ? stop()
+              : playQueue([detailAudio], 'single')
+          }
+          onLoop={() => toggleAudioLoop(detailAudio)}
+          onSave={fields => {
+            const source = libraryRef.current;
+            return commitAudioChange({
+              ...source,
+              audios: source.audios.map(audio =>
+                audio.id === detailAudio.id
+                  ? {
+                      ...audio,
+                      name: fields.name,
+                      transcript: fields.transcript.trim() || undefined,
+                      description: fields.description.trim() || undefined,
+                    }
+                  : audio,
+              ),
+            });
+          }}
+          onDelete={() => confirmDeleteAudio(detailAudio)}
+        />
+      ) : selectedFolder ? (
         <FolderDetailScreen
           footerVisible={selecting || current !== null || finished}
           title={selectedFolder.name}
@@ -1842,7 +1940,7 @@ function AudioQuestions() {
         }}
       >
         <FormScreen
-          title="Sửa tên audio"
+          title="Chỉnh sửa audio"
           subtitle="Tên hiển thị giúp bạn nhận ra câu hỏi dễ hơn."
           actions={
             <>
@@ -1856,7 +1954,7 @@ function AudioQuestions() {
                 ])}
               >
                 <Text style={styles.primaryText}>
-                  {busy ? 'Đang lưu…' : 'Lưu tên audio'}
+                  {busy ? 'Đang lưu…' : 'Lưu audio'}
                 </Text>
               </Pressable>
               <Pressable
@@ -1885,6 +1983,24 @@ function AudioQuestions() {
             style={[styles.folderInput, !!audioError && styles.invalidInput]}
             returnKeyType="done"
             onSubmitEditing={renameAudio}
+          />
+          <Text style={styles.fieldLabel}>Diễn giải (tùy chọn)</Text>
+          <TextInput
+            accessibilityLabel="Diễn giải"
+            value={audioTranscript}
+            onChangeText={setAudioTranscript}
+            editable={!busy}
+            multiline
+            style={styles.folderInput}
+          />
+          <Text style={styles.fieldLabel}>Mô tả (tùy chọn)</Text>
+          <TextInput
+            accessibilityLabel="Mô tả"
+            value={audioDescription}
+            onChangeText={setAudioDescription}
+            editable={!busy}
+            multiline
+            style={styles.folderInput}
           />
           {!!audioError && (
             <Text accessibilityRole="alert" style={styles.validation}>
@@ -2088,7 +2204,35 @@ function AudioQuestions() {
             contentContainerStyle={styles.list}
             renderItem={({ item }) => (
               <View style={styles.row}>
-                <Text style={styles.fileName}>{item.name}</Text>
+                <View style={styles.flex}>
+                  <Text style={styles.fileName}>{item.name}</Text>
+                  {(['transcript', 'description'] as const).map(field => (
+                    <View key={field}>
+                      <Text style={styles.fieldLabel}>
+                        {field === 'transcript' ? 'Diễn giải' : 'Mô tả'} (tùy
+                        chọn)
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={`${
+                          field === 'transcript' ? 'Diễn giải' : 'Mô tả'
+                        } ${item.name}`}
+                        multiline
+                        editable={!busy}
+                        style={styles.folderInput}
+                        value={pendingMetadata[item.uri]?.[field] ?? ''}
+                        onChangeText={value =>
+                          setPendingMetadata(previous => ({
+                            ...previous,
+                            [item.uri]: {
+                              ...previous[item.uri],
+                              [field]: value,
+                            },
+                          }))
+                        }
+                      />
+                    </View>
+                  ))}
+                </View>
               </View>
             )}
           />

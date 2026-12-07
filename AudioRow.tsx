@@ -27,6 +27,7 @@ type Props = {
   onPlay: () => void;
   onDelete: () => void;
   onEdit: () => void;
+  onOpen: () => void;
 };
 const REVEAL_WIDTH = 168;
 
@@ -145,7 +146,7 @@ export default function AudioRow(props: Props) {
           accessibilityHint={
             props.selecting
               ? 'Chạm để chọn hoặc bỏ chọn'
-              : 'Vuốt sang trái để sửa, xóa hoặc nhấn giữ để chọn nhiều'
+              : 'Chạm để mở chi tiết, vuốt sang trái để sửa, xóa hoặc nhấn giữ để chọn nhiều'
           }
           accessibilityActions={
             props.selecting
@@ -174,7 +175,12 @@ export default function AudioRow(props: Props) {
           }}
           onPress={() => {
             if (!swiping.current && !suppressPress.current) {
-              props.selecting ? props.onToggle() : props.onReveal(false);
+              if (props.selecting) {
+                props.onToggle();
+              } else {
+                props.onReveal(false);
+                props.onOpen();
+              }
             }
           }}
           onLongPress={props.selecting ? undefined : props.onSelect}

@@ -98,6 +98,7 @@ const fixture = (): AudioLibrary => ({
 
 test('synthesizes WAV, encodes MP3 and retains only the final MP3', async () => {
   const audio = await createSpeechMp3(' Xin chào ', 'vi-VN', 'vi-voice');
+  expect(audio.transcript).toBe('Xin chào');
   expect(NativeModules.AQSpeechFile.synthesize).toHaveBeenCalledWith(
     'Xin chào',
     expect.stringContaining('/speech.wav'),

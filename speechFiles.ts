@@ -120,6 +120,7 @@ export async function createSpeechMp3(
       addedOn: localDay(),
       folderId: null,
       source: 'tts',
+      transcript: content,
       createdAt: Date.now(),
     };
   } finally {

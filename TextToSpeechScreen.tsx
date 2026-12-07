@@ -17,6 +17,7 @@ import type { AudioQuestion } from './library';
 import { theme, interactiveStyle } from './theme';
 
 type Props = {
+  onOpen: (audio: AudioQuestion) => void;
   audios: AudioQuestion[];
   busy: boolean;
   loadFailed: boolean;
@@ -382,14 +383,22 @@ export default function TextToSpeechScreen(props: Props) {
                   </Text>
                 </Pressable>
               )}
-              <View style={styles.flex}>
+              <Pressable
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Audio ${item.name}`}
+                onPress={() =>
+                  props.selecting ? props.onToggle(item.id) : props.onOpen(item)
+                }
+                style={styles.flex}
+              >
                 <Text numberOfLines={2} style={styles.label}>
                   {item.name}
                 </Text>
                 <Text style={styles.hint}>
                   MP3 · {item.addedOn.split('-').reverse().join('/')}
                 </Text>
-              </View>
+              </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${

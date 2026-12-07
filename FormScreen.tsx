@@ -15,6 +15,7 @@ type Props = {
   subtitle?: string;
   children?: React.ReactNode;
   actions: React.ReactNode;
+  header?: React.ReactNode;
 };
 
 // Forms keep their actions reachable while their content scrolls above the keyboard.
@@ -23,9 +24,11 @@ export default function FormScreen({
   subtitle,
   children,
   actions,
+  header,
 }: Props) {
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.screen}>
+      {header}
       <KeyboardAvoidingView
         style={styles.screen}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -41,7 +44,9 @@ export default function FormScreen({
           {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
           <View style={styles.form}>{children}</View>
         </ScrollView>
-        <View style={styles.actions}>{actions}</View>
+        <SafeAreaView edges={['bottom']} style={styles.footer}>
+          <View style={styles.actions}>{actions}</View>
+        </SafeAreaView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -59,6 +64,7 @@ const styles = StyleSheet.create({
     maxWidth: 420,
   },
   form: { marginTop: 28, gap: 8 },
+  footer: { backgroundColor: theme.surface },
   actions: {
     paddingHorizontal: 20,
     paddingVertical: 12,

@@ -18,6 +18,8 @@ export type AudioQuestion = {
   markingStatus?: MarkingStatus;
   source?: 'tts';
   createdAt?: number;
+  transcript?: string;
+  description?: string;
 };
 export type AudioFolder = { id: string; name: string };
 export type AudioGroup = {
@@ -115,6 +117,10 @@ export function parseLibrary(raw: string): AudioLibrary {
     !value.audios.every(
       (audio: AudioQuestion) =>
         isAudio(audio) &&
+        (audio.transcript === undefined ||
+          typeof audio.transcript === 'string') &&
+        (audio.description === undefined ||
+          typeof audio.description === 'string') &&
         (audio.source === undefined || audio.source === 'tts') &&
         (audio.createdAt === undefined ||
           (typeof audio.createdAt === 'number' &&
