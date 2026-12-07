@@ -1,3 +1,4 @@
+import { newSrsFields } from './srs';
 import React, { useState } from 'react';
 import {
   Alert,
@@ -84,6 +85,8 @@ export default function CreateGroupModal({
           uri: copy.localUri,
           fileName,
           addedOn: localDay(),
+          createdAt: Date.now(),
+          ...newSrsFields(),
           folderId,
         });
       }

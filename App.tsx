@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   BackHandler,
   FlatList,
@@ -34,6 +35,15 @@ import {
 import Sound from 'react-native-sound';
 import { playbackUri } from './audioPath';
 import AudioRow from './AudioRow';
+import ReviewTodayScreen from './ReviewTodayScreen';
+import SrsReviewModal from './SrsReviewModal';
+import {
+  applySrsReview,
+  newSrsFields,
+  applyTimeoutReview,
+  questionsDueToday,
+  type ReviewChoice,
+} from './srs';
 import AudioDetailScreen from './AudioDetailScreen';
 import TextToSpeechScreen from './TextToSpeechScreen';
 import {
@@ -84,7 +94,12 @@ function AudioQuestions() {
     mode: 'off' as RepeatMode,
     count: 1,
   });
-  const [tab, setTab] = useState<'today' | 'folders'>('today');
+  const [tab, setTab] = useState<'today' | 'review' | 'folders'>('today');
+  const [reviewDay, setReviewDay] = useState(() => localDay());
+  const [srsAudio, setSrsAudio] = useState<AudioQuestion | null>(null);
+  const srsCurrent = useRef<((choice: ReviewChoice) => Promise<void>) | null>(
+    null,
+  );
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [foldersSelecting, setFoldersSelecting] = useState(false);
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
@@ -143,8 +158,14 @@ function AudioQuestions() {
           library,
           selectedFolderId === '__unfiled__' ? null : selectedFolderId,
         );
+  const dueAudios = useMemo(
+    () => questionsDueToday(library.audios, new Date(`${reviewDay}T12:00:00`)),
+    [library.audios, reviewDay],
+  );
   const audios =
-    tab === 'today'
+    tab === 'review'
+      ? dueAudios
+      : tab === 'today'
       ? library.audios
           .filter(audio => audio.source === 'tts')
           .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
@@ -212,6 +233,8 @@ function AudioQuestions() {
       waitTimer.current = null;
     }
     setRemaining(null);
+    srsCurrent.current = null;
+    setSrsAudio(null);
     markCurrent.current = null;
     setMarkingAudio(null);
     player.current?.release();
@@ -260,6 +283,7 @@ function AudioQuestions() {
     return () => {
       active = false;
       mounted.current = false;
+      srsCurrent.current = null;
       markCurrent.current = null;
       generation.current += 1;
       if (repeatTimer.current !== null) {
@@ -274,8 +298,34 @@ function AudioQuestions() {
     };
   }, []);
 
+  useEffect(() => {
+    const refresh = () => setReviewDay(localDay());
+    const now = new Date();
+    const midnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    );
+    const timer = setTimeout(
+      refresh,
+      Math.max(1, midnight.getTime() - now.getTime()),
+    );
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        refresh();
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [reviewDay]);
+
   const changePage = useCallback(
-    (nextTab: 'today' | 'folders', folderId: string | null = null) => {
+    (
+      nextTab: 'today' | 'review' | 'folders',
+      folderId: string | null = null,
+    ) => {
       stop();
       setFinished(false);
       setSelecting(false);
@@ -285,6 +335,7 @@ function AudioQuestions() {
       setFoldersSelecting(false);
       setSelectedFolderIds([]);
       setFolderActionsVisible(false);
+      setReviewDay(localDay());
       setTab(nextTab);
       setSelectedFolderId(folderId);
     },
@@ -296,13 +347,18 @@ function AudioQuestions() {
       detailAudioId === null &&
       selectedFolderId === null &&
       !selecting &&
-      !foldersSelecting
+      !foldersSelecting &&
+      !(tab === 'review' && current !== null)
     ) {
       return;
     }
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
+        if (tab === 'review' && current !== null) {
+          stop();
+          return true;
+        }
         if (!busy) {
           if (detailAudioId !== null) {
             setDetailAudioId(null);
@@ -331,6 +387,9 @@ function AudioQuestions() {
     foldersSelecting,
     busy,
     changePage,
+    tab,
+    current,
+    stop,
   ]);
 
   useEffect(() => {
@@ -866,6 +925,7 @@ function AudioQuestions() {
                 ? selectedFolderId
                 : null,
             addedOn: localDay(),
+            ...newSrsFields(),
             createdAt: Date.now(),
             transcript:
               pendingMetadata[file.uri]?.transcript?.trim() || undefined,
@@ -920,10 +980,13 @@ function AudioQuestions() {
       minutes: number;
     },
   ) {
+    const srsSession = tab === 'review' && !loopSingle;
     const queueBreakMode =
       groupPlayback?.id === 'tts' ? 'time_based' : playbackBreakMode;
     const queueGapSeconds = groupPlayback?.id === 'tts' ? 0 : gapSeconds;
-    const queueRepeatMode = groupPlayback?.mode ?? repeatMode;
+    const queueRepeatMode = srsSession
+      ? 'off'
+      : groupPlayback?.mode ?? repeatMode;
     const queueRepeatCount = groupPlayback?.count ?? repeatCount;
     const queueRepeatMinutes = groupPlayback?.minutes ?? repeatMinutes;
     const queueRepeatEnabled = queueRepeatMode !== 'off';
@@ -934,7 +997,8 @@ function AudioQuestions() {
       groupPlayback?.id !== 'tts' &&
       !loopSingle &&
       queueBreakMode !== 'marking_based' &&
-      (queue.length > 1 ||
+      (srsSession ||
+        queue.length > 1 ||
         (mode === 'all' && queueRepeatEnabled) ||
         queueBreakMode === 'hybrid') &&
       gap === 'custom' &&
@@ -989,6 +1053,8 @@ function AudioQuestions() {
         waitTimer.current = null;
       }
       markCurrent.current = null;
+      srsCurrent.current = null;
+      setSrsAudio(null);
       setMarkingAudio(null);
       setRemaining(null);
       if (index === queue.length && round < totalRounds) {
@@ -1008,7 +1074,11 @@ function AudioQuestions() {
       let completed = false;
       let markingAvailable = false;
       setCurrent({ id: audio.id, index, total: queue.length });
-      const markAndAdvance = async (status: MarkingStatus) => {
+      const markAndAdvance = async (
+        status: MarkingStatus,
+        intervalDays = 3,
+        timedOut = false,
+      ) => {
         if (
           generation.current !== token ||
           advancing ||
@@ -1029,14 +1099,29 @@ function AudioQuestions() {
         setRemaining(null);
         player.current?.release();
         player.current = null;
-        const next = {
-          ...libraryRef.current,
-          audios: libraryRef.current.audios.map(item =>
-            item.id === audio.id ? { ...item, markingStatus: status } : item,
-          ),
-        };
         let saved = false;
         try {
+          const next = {
+            ...libraryRef.current,
+            audios: libraryRef.current.audios.map(item =>
+              item.id === audio.id
+                ? srsSession
+                  ? timedOut
+                    ? applyTimeoutReview(item)
+                    : applySrsReview(item, {
+                        isMastered: status === 'mastered',
+                        intervalDays,
+                      })
+                  : {
+                      ...item,
+                      markingStatus: status,
+                      ...(item.isMastered !== undefined
+                        ? { isMastered: status === 'mastered' }
+                        : {}),
+                    }
+                : item,
+            ),
+          };
           await AsyncStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
           libraryRef.current = next;
           if (mounted.current) {
@@ -1045,10 +1130,16 @@ function AudioQuestions() {
           saved = true;
         } catch {
           if (generation.current === token && mounted.current) {
-            setMarkingAudio(audio);
+            if (srsSession) {
+              setSrsAudio(audio);
+            } else {
+              setMarkingAudio(audio);
+            }
             Alert.alert(
-              'Không thể lưu đánh dấu',
-              'Vui lòng chọn lại để thử lưu.',
+              srsSession
+                ? 'Không thể lưu lịch ôn tập'
+                : 'Không thể lưu đánh dấu',
+              'Dữ liệu chưa được lưu. Vui lòng xác nhận lại để thử lưu.',
             );
           }
         } finally {
@@ -1067,6 +1158,38 @@ function AudioQuestions() {
         }
       };
       const waitForNext = () => {
+        if (srsSession) {
+          srsCurrent.current = choice =>
+            markAndAdvance(
+              choice.isMastered ? 'mastered' : 'review_again',
+              choice.intervalDays,
+            );
+          setSrsAudio(audio);
+          // Marking-only and zero-gap sessions always wait for explicit confirmation.
+          if (queueBreakMode === 'marking_based' || queueGapSeconds === 0) {
+            return;
+          }
+          const deadline = Date.now() + queueGapSeconds * 1000;
+          setRemaining(Math.ceil(queueGapSeconds));
+          waitTimer.current = setInterval(() => {
+            if (generation.current !== token || advancing) {
+              return;
+            }
+            const secondsLeft = Math.max(
+              0,
+              Math.ceil((deadline - Date.now()) / 1000),
+            );
+            setRemaining(secondsLeft);
+            if (secondsLeft === 0) {
+              if (waitTimer.current !== null) {
+                clearInterval(waitTimer.current);
+                waitTimer.current = null;
+              }
+              markAndAdvance('mastered', 3, true);
+            }
+          }, 250);
+          return;
+        }
         if (queueBreakMode === 'marking_based') {
           markCurrent.current = markAndAdvance;
           setMarkingAudio(audio);
@@ -1131,7 +1254,7 @@ function AudioQuestions() {
             return;
           }
           markingAvailable = true;
-          if (queueBreakMode === 'hybrid') {
+          if (!srsSession && queueBreakMode === 'hybrid') {
             markCurrent.current = markAndAdvance;
           }
           sound.play(success => {
@@ -1307,6 +1430,21 @@ function AudioQuestions() {
     />
   );
 
+  const playbackSettings = (
+    <PlaybackSettings
+      playbackBreakMode={playbackBreakMode}
+      changeBreakMode={changeBreakMode}
+      gap={gap}
+      setGap={setGap}
+      customGap={customGap}
+      setCustomGap={setCustomGap}
+      gapUnit={gapUnit}
+      setGapUnit={setGapUnit}
+      validCustomGap={validCustomGap}
+      disabled={busy || loadFailed || current !== null}
+    />
+  );
+
   const pageContent = (
     <>
       {busy && tab !== 'today' && !pending.length && (
@@ -1317,7 +1455,27 @@ function AudioQuestions() {
           Không tải được dữ liệu. Đóng và mở lại app để thử lại.
         </Text>
       )}
-      {tab === 'today' ? (
+      {tab === 'review' ? (
+        <ReviewTodayScreen
+          audios={audios}
+          settings={playbackSettings}
+          disabled={busy || loadFailed}
+          currentId={current?.id ?? null}
+          revealedId={revealedId}
+          waiting={remaining !== null}
+          status={srsAudio ? 'Đang chờ đánh giá ôn tập' : playbackStatus}
+          onReveal={setRevealedId}
+          onPlay={audio => playQueue([audio], 'single')}
+          onPlayAll={() => playQueue(audios, 'all')}
+          onStop={stop}
+          onOpen={audio => {
+            stop();
+            setDetailAudioId(audio.id);
+          }}
+          onEdit={openAudioEditor}
+          onDelete={confirmDeleteAudio}
+        />
+      ) : tab === 'today' ? (
         <TextToSpeechScreen
           audios={audios}
           busy={busy}
@@ -1566,20 +1724,7 @@ function AudioQuestions() {
             ListHeaderComponent={
               (audios.length || selectedFolder) && !selecting ? (
                 <View style={styles.settingsRow}>
-                  <View style={styles.rowContent}>
-                    <PlaybackSettings
-                      playbackBreakMode={playbackBreakMode}
-                      changeBreakMode={changeBreakMode}
-                      gap={gap}
-                      setGap={setGap}
-                      customGap={customGap}
-                      setCustomGap={setCustomGap}
-                      gapUnit={gapUnit}
-                      setGapUnit={setGapUnit}
-                      validCustomGap={validCustomGap}
-                      disabled={current !== null}
-                    />
-                  </View>
+                  <View style={styles.rowContent}>{playbackSettings}</View>
                   {selectedFolder && (
                     <Pressable
                       accessibilityRole="button"
@@ -1754,7 +1899,12 @@ function AudioQuestions() {
           disabled={busy || loadFailed}
           player={player}
           status={current?.id === detailAudio.id ? playbackStatus : undefined}
-          onBack={() => setDetailAudioId(null)}
+          onBack={() => {
+            if (tab === 'review') {
+              stop();
+            }
+            setDetailAudioId(null);
+          }}
           onPlay={() =>
             current?.id === detailAudio.id
               ? stop()
@@ -1819,7 +1969,11 @@ function AudioQuestions() {
                   tab === 'today' && styles.todayTitle,
                 ]}
               >
-                {tab === 'today' ? 'Text to Speech' : 'Thư viện audio'}
+                {tab === 'today'
+                  ? 'Text to Speech'
+                  : tab === 'review'
+                  ? 'Câu hỏi hôm nay'
+                  : 'Thư viện audio'}
               </Text>
               {tab === 'folders' && (
                 <Pressable
@@ -1931,6 +2085,18 @@ function AudioQuestions() {
               ]
         }
       />
+      {srsAudio && (
+        <SrsReviewModal
+          key={srsAudio.id}
+          name={srsAudio.name}
+          remaining={remaining}
+          busy={busy}
+          onConfirm={choice => {
+            srsCurrent.current?.(choice);
+          }}
+          onStop={stop}
+        />
+      )}
       <Modal
         visible={markingAudio !== null}
         animationType="slide"

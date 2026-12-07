@@ -20,6 +20,11 @@ export type AudioQuestion = {
   createdAt?: number;
   transcript?: string;
   description?: string;
+  dueAt?: number;
+  intervalDays?: number;
+  lastReviewedAt?: number;
+  reviewCount?: number;
+  isMastered?: boolean;
 };
 export type AudioFolder = { id: string; name: string };
 export type AudioGroup = {
@@ -121,6 +126,21 @@ export function parseLibrary(raw: string): AudioLibrary {
           typeof audio.transcript === 'string') &&
         (audio.description === undefined ||
           typeof audio.description === 'string') &&
+        (audio.dueAt === undefined ||
+          (typeof audio.dueAt === 'number' &&
+            Number.isFinite(audio.dueAt) &&
+            !Number.isNaN(new Date(audio.dueAt).getTime()))) &&
+        (audio.lastReviewedAt === undefined ||
+          (typeof audio.lastReviewedAt === 'number' &&
+            Number.isFinite(audio.lastReviewedAt))) &&
+        (audio.intervalDays === undefined ||
+          (Number.isSafeInteger(audio.intervalDays) &&
+            audio.intervalDays >= 0)) &&
+        (audio.reviewCount === undefined ||
+          (Number.isSafeInteger(audio.reviewCount) &&
+            audio.reviewCount >= 0)) &&
+        (audio.isMastered === undefined ||
+          typeof audio.isMastered === 'boolean') &&
         (audio.source === undefined || audio.source === 'tts') &&
         (audio.createdAt === undefined ||
           (typeof audio.createdAt === 'number' &&
@@ -154,6 +174,10 @@ export function migrateLegacy(raw: string, today: string): AudioLibrary {
       fileName: value.fileName as string,
       folderId: null,
       addedOn: today,
+      ...(typeof value.createdAt === 'number' &&
+      Number.isFinite(value.createdAt)
+        ? { createdAt: value.createdAt }
+        : {}),
     })),
     folders: [],
   };

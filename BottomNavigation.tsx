@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme, interactiveStyle } from './theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-type Tab = 'today' | 'folders';
+type Tab = 'today' | 'review' | 'folders';
 type Props = {
   selected: Tab;
   disabled: boolean;
@@ -13,9 +13,15 @@ type Props = {
 const tabs = [
   {
     id: 'today',
-    label: 'Hôm nay',
-    accessibilityLabel: 'Câu hỏi hôm nay',
+    label: 'Text to Speech',
+    accessibilityLabel: 'Text to Speech',
     icon: 'waveform',
+  },
+  {
+    id: 'review',
+    label: 'Câu hỏi hôm nay',
+    accessibilityLabel: 'Câu hỏi hôm nay',
+    icon: 'review',
   },
   {
     id: 'folders',

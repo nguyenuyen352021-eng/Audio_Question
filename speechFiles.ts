@@ -1,3 +1,4 @@
+import { newSrsFields } from './srs';
 import { NativeModules, Platform } from 'react-native';
 import * as FS from '@dr.pogodin/react-native-fs';
 import wavToMp3 from '@bitnet-infotech/react-native-wav-to-mp3';
@@ -118,6 +119,7 @@ export async function createSpeechMp3(
       uri: `file://${finalPath}`,
       fileName: `${id}.mp3`,
       addedOn: localDay(),
+      ...newSrsFields(),
       folderId: null,
       source: 'tts',
       transcript: content,

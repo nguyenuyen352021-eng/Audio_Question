@@ -176,3 +176,31 @@ Thời gian nghỉ bắt đầu khi một audio phát xong; app đếm ngược 
 - **Xóa đã chọn** xóa các audio được chọn khỏi thư viện của app.
 - **Thêm vào thư mục** cho chọn thư mục có sẵn hoặc nhập tên rồi bấm **Tạo thư mục và thêm**. Audio được chuyển sang thư mục đích, giữ nguyên tệp và ngày thêm, không nhân bản audio.
 - **Hủy chọn** thoát chế độ chọn. Việc đổi tab hoặc thư mục cũng xóa lựa chọn hiện tại. Xóa/chuyển audio dừng lượt phát và thời gian chờ; nếu lưu thất bại, app giữ nguyên danh sách và lựa chọn để thử lại.
+
+
+### Ôn tập ngắt quãng (SRS)
+
+Thanh điều hướng gồm **Text to Speech → Câu hỏi hôm nay → Thư mục**. Tab ở giữa lấy toàn bộ audio đã đến hạn (kể cả quá hạn) và audio mới có ngày tạo không nằm sau hôm nay, từ mọi nguồn và thư mục. Không giới hạn số câu. Câu có lịch ôn được xếp trước câu mới, trong đó câu quá hạn lâu nhất đứng đầu. Danh sách được tính lại khi mở app, vào tab, qua nửa đêm và khi app trở lại foreground.
+
+Dữ liệu SRS nằm trên từng `AudioQuestion` trong khóa AsyncStorage hiện tại:
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `dueAt` | Timestamp hạn ôn kế tiếp, theo giờ địa phương của thiết bị |
+| `intervalDays` | Số ngày đến lần ôn sau; bằng 0 với câu mới |
+| `lastReviewedAt` | Timestamp lần xác nhận hoặc timeout gần nhất |
+| `reviewCount` | Số lần đã lưu đánh giá thành công |
+| `isMastered` | Trạng thái thuộc; đồng bộ với `markingStatus` |
+
+`createdAt` không bị thay đổi khi ôn tập. Audio mới được khởi tạo đến hạn trong ngày, số lượt ôn bằng 0, chưa thuộc. Audio cũ thiếu SRS được đọc bằng giá trị mặc định trong `srsState`: đến hạn từ ngày tạo/ngày thêm, 0 lần ôn, chưa có lần ôn gần nhất. Các trường SRS được ghi vào audio cũ khi ôn lần đầu; không cần ghi đè toàn bộ thư viện lúc khởi động.
+
+Trong tab SRS, **Phát toàn bộ** chụp danh sách cần ôn hiện tại và dùng player sẵn có. Sau khi mỗi audio phát hết thành công (kể cả câu cuối hoặc phát riêng), modal mở với lựa chọn Đã thuộc/Chưa thuộc, các mốc 1/3/5/7 ngày và ô tự nhập số nguyên dương. Nhấn **Lưu và tiếp tục** lưu lựa chọn vào AsyncStorage trước khi chuyển câu. Hạn mới là đầu ngày xác nhận cộng số ngày theo lịch địa phương; câu được loại khỏi danh sách hôm nay khi hạn nằm ở tương lai. Hàng đợi đã chụp không bị xáo trộn khi danh sách cập nhật; SRS không tự lặp lại hàng đợi vừa ôn.
+
+- **Theo thời gian / Cả hai:** thời gian nghỉ đã cấu hình trở thành thời gian đếm ngược của modal. Hết giờ tự lưu Đã thuộc + 3 ngày, kể cả khi chưa xác nhận các lựa chọn đang sửa.
+- **Theo đánh dấu / Không nghỉ (0 giây):** không chạy timer; modal chờ xác nhận thủ công để tránh bỏ qua đánh giá.
+- Timer dùng deadline thực và cập nhật mỗi 250 ms, không dựa vào việc trừ dần số lần tick. Khi app quay lại từ nền, thời gian còn lại được tính theo deadline.
+- Dừng, đổi tab, nút Back khi đang ôn hoặc unmount sẽ hủy timer và vô hiệu callback cũ. Nếu người dùng dừng trong khi đang ghi storage, lần đánh giá đã xác nhận có thể vẫn được lưu, nhưng không phát tiếp câu.
+- Xác nhận và timeout dùng cùng khóa xử lý để tránh lưu hai lần. Nếu lưu thất bại, app giữ modal và lựa chọn, hủy đếm ngược, không tăng lượt ôn hay chuyển câu; người dùng có thể thử lưu lại hoặc dừng.
+- Nếu phát audio lỗi/gián đoạn, không tạo đánh giá SRS. Câu hỏi vẫn đến hạn để thử lại.
+
+Tính lịch, kiểm tra ngày nhập và mặc định timeout nằm trong `srs.ts`; giao diện danh sách và modal lần lượt ở `ReviewTodayScreen.tsx` và `SrsReviewModal.tsx`. Kiểm thử riêng trong `__tests__/srs.test.ts` và `__tests__/srsPlayback.test.tsx` bao gồm lịch qua tháng/năm, dữ liệu cũ, hơn 500 câu, timer, lỗi lưu và việc hủy phát.

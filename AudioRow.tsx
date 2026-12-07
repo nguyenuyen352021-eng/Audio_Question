@@ -17,6 +17,7 @@ type Props = {
   playing: boolean;
   looping: boolean;
   onLoop: () => void;
+  hideLoop?: boolean;
   waiting: boolean;
   selecting: boolean;
   selected: boolean;
@@ -231,30 +232,32 @@ export default function AudioRow(props: Props) {
           </View>
           {!props.selecting && (
             <View style={styles.playbackActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Lặp audio ${props.audio.name}`}
-                accessibilityState={{
-                  selected: props.looping,
-                  disabled: props.disabled,
-                }}
-                accessibilityHint="Bật hoặc tắt lặp vô hạn audio này"
-                disabled={props.disabled}
-                onPress={props.onLoop}
-                style={interactiveStyle([
-                  styles.loop,
-                  props.looping && styles.loopActive,
-                ])}
-              >
-                <Text
-                  style={[
-                    styles.loopIcon,
-                    props.looping && styles.loopIconActive,
-                  ]}
+              {!props.hideLoop && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Lặp audio ${props.audio.name}`}
+                  accessibilityState={{
+                    selected: props.looping,
+                    disabled: props.disabled,
+                  }}
+                  accessibilityHint="Bật hoặc tắt lặp vô hạn audio này"
+                  disabled={props.disabled}
+                  onPress={props.onLoop}
+                  style={interactiveStyle([
+                    styles.loop,
+                    props.looping && styles.loopActive,
+                  ])}
                 >
-                  ↻
-                </Text>
-              </Pressable>
+                  <Text
+                    style={[
+                      styles.loopIcon,
+                      props.looping && styles.loopIconActive,
+                    ]}
+                  >
+                    ↻
+                  </Text>
+                </Pressable>
+              )}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${props.playing ? 'Dừng' : 'Phát'} ${

@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { theme } from './theme';
 
 type Props = {
-  name: 'waveform' | 'folder' | 'play' | 'stop';
+  name: 'waveform' | 'folder' | 'play' | 'stop' | 'review';
   size?: number;
   color?: string;
 };
@@ -33,6 +33,44 @@ export default function AppIcon({
               }}
             />
           ))}
+        </View>
+      )}
+      {name === 'review' && (
+        <View
+          style={{
+            width: size * 0.85,
+            height: size * 0.85,
+            borderRadius: size,
+            borderWidth: size * 0.085,
+            borderColor: color,
+          }}
+        >
+          <View
+            style={[
+              styles.folderPart,
+              {
+                left: size * 0.31,
+                top: size * 0.12,
+                width: size * 0.08,
+                height: size * 0.28,
+                borderRadius: size * 0.04,
+                backgroundColor: color,
+              },
+            ]}
+          />
+          <View
+            style={[
+              styles.folderPart,
+              {
+                left: size * 0.31,
+                top: size * 0.33,
+                width: size * 0.23,
+                height: size * 0.08,
+                borderRadius: size * 0.04,
+                backgroundColor: color,
+              },
+            ]}
+          />
         </View>
       )}
       {name === 'folder' && (
