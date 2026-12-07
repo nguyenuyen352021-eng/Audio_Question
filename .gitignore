@@ -77,3 +77,8 @@ ios/Podfile.lock
 ios
 android
 note.md
+# Keep the local Android speech module source; exclude generated artifacts.
+!/native/speech-file/android/
+!/native/speech-file/android/build.gradle
+!/native/speech-file/android/src/
+!/native/speech-file/android/src/**

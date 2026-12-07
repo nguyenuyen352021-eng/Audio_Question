@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Sound from 'react-native-sound';
@@ -75,6 +76,7 @@ export default function AudioDetailScreen(props: Props) {
     action: () => void,
     selected = false,
     primary = false,
+    icon?: 'play' | 'stop',
   ) => (
     <Pressable
       accessibilityRole="button"
@@ -88,6 +90,7 @@ export default function AudioDetailScreen(props: Props) {
         primary && styles.saveButton,
       ])}
     >
+      {icon && <AppIcon name={icon} size={22} />}
       <Text style={[styles.buttonText, primary && styles.saveText]}>
         {label}
       </Text>
@@ -139,7 +142,13 @@ export default function AudioDetailScreen(props: Props) {
           {time(position)} / {time(duration)}
         </Text>
         <View style={styles.actions}>
-          {button(props.playing ? 'Dừng' : '▶ Phát', props.onPlay)}
+          {button(
+            props.playing ? 'Dừng' : 'Phát',
+            props.onPlay,
+            false,
+            false,
+            props.playing ? 'stop' : 'play',
+          )}
           {button('↻ Lặp lại', props.onLoop, props.looping)}
         </View>
         {!!props.status && <Text style={styles.meta}>{props.status}</Text>}
@@ -227,6 +236,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 12 },
   deleteActions: { justifyContent: 'flex-end' },
   button: {
+    flexDirection: 'row',
+    gap: 8,
     padding: 14,
     borderRadius: 12,
     backgroundColor: theme.primarySoft,

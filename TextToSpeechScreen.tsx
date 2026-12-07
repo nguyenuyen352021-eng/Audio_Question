@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -412,9 +413,10 @@ export default function TextToSpeechScreen(props: Props) {
                 }
                 style={interactiveStyle(styles.play)}
               >
-                <Text style={styles.playIcon}>
-                  {props.currentId === item.id ? '■' : '▶'}
-                </Text>
+                <AppIcon
+                  name={props.currentId === item.id ? 'stop' : 'play'}
+                  size={24}
+                />
               </Pressable>
             </View>
             <View style={styles.cardActions}>
@@ -485,14 +487,15 @@ export default function TextToSpeechScreen(props: Props) {
                       previewing === item.identifier && styles.previewActive,
                     ])}
                   >
-                    <Text
-                      style={[
-                        styles.playIcon,
-                        previewing === item.identifier && styles.white,
-                      ]}
-                    >
-                      {previewing === item.identifier ? '■' : '▶'}
-                    </Text>
+                    <AppIcon
+                      name={previewing === item.identifier ? 'stop' : 'play'}
+                      size={24}
+                      color={
+                        previewing === item.identifier
+                          ? theme.surface
+                          : theme.primary
+                      }
+                    />
                   </Pressable>
                 </View>
               )}
@@ -605,7 +608,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: theme.primarySoft,
   },
-  playIcon: { fontSize: 18, color: theme.primary },
   cardActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',

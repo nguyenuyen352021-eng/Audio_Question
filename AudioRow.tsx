@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
@@ -263,7 +264,7 @@ export default function AudioRow(props: Props) {
                 onPress={props.onPlay}
                 style={interactiveStyle(styles.play)}
               >
-                <Text style={styles.playText}>{props.playing ? '■' : '▶'}</Text>
+                <AppIcon name={props.playing ? 'stop' : 'play'} size={24} />
               </Pressable>
             </View>
           )}
@@ -344,5 +345,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playText: { fontSize: 18, color: '#5157DB' },
 });

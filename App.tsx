@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React, {
   useCallback,
   useEffect,
@@ -11,6 +12,7 @@ import {
   BackHandler,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -474,12 +476,41 @@ function AudioQuestions() {
         }
       }
       if (mounted.current) {
-        Alert.alert(
-          'Không thể tạo MP3',
-          error instanceof Error
-            ? error.message
-            : 'Vui lòng kiểm tra giọng đọc đã cài trên thiết bị và thử lại.',
-        );
+        const message = error instanceof Error ? error.message : '';
+        if (
+          Platform.OS === 'android' &&
+          message.includes('Voice data is missing for this language')
+        ) {
+          const label = language.startsWith('vi') ? 'tiếng Việt' : 'tiếng Anh';
+          Alert.alert(
+            'Thiếu dữ liệu giọng đọc',
+            `Bộ đọc hiện tại chưa có dữ liệu ${label}. Mở cài đặt chuyển văn bản thành giọng nói, chọn bộ đọc hỗ trợ ${label} và tải dữ liệu ngôn ngữ này, sau đó quay lại thử chuyển MP3.`,
+            [
+              { text: 'Đóng', style: 'cancel' },
+              {
+                text: 'Cài dữ liệu giọng đọc',
+                onPress: async () => {
+                  try {
+                    await Linking.sendIntent(
+                      'android.speech.tts.engine.INSTALL_TTS_DATA',
+                    );
+                  } catch {
+                    Alert.alert(
+                      'Mở cài đặt giọng nói',
+                      'Vào Cài đặt thiết bị → Chuyển văn bản thành giọng nói → Cài đặt dữ liệu giọng nói để tải ngôn ngữ cần dùng.',
+                    );
+                  }
+                },
+              },
+            ],
+          );
+        } else {
+          Alert.alert(
+            'Không thể tạo MP3',
+            message ||
+              'Vui lòng kiểm tra giọng đọc đã cài trên thiết bị và thử lại.',
+          );
+        }
       }
       return false;
     } finally {
@@ -1470,9 +1501,11 @@ function AudioQuestions() {
                   (busy || loadFailed || !audios.length) && styles.disabled,
                 ])}
               >
-                <Text style={styles.playIcon}>
-                  {current === null ? '▶' : '■'}
-                </Text>
+                <AppIcon
+                  name={current === null ? 'play' : 'stop'}
+                  size={24}
+                  color={theme.surface}
+                />
               </Pressable>
             </View>
           )}
@@ -2318,7 +2351,6 @@ const styles = StyleSheet.create({
   },
   playIconButton: { backgroundColor: theme.primary },
   addIcon: { color: theme.primary, fontSize: 28, lineHeight: 32 },
-  playIcon: { color: theme.surface, fontSize: 18 },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   grow: { flexGrow: 1, flexBasis: 140 },
   screen: { flex: 1, backgroundColor: theme.background },

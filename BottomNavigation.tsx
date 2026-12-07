@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme, interactiveStyle } from './theme';
@@ -14,9 +15,14 @@ const tabs = [
     id: 'today',
     label: 'Hôm nay',
     accessibilityLabel: 'Câu hỏi hôm nay',
-    icon: '◷',
+    icon: 'waveform',
   },
-  { id: 'folders', label: 'Thư mục', accessibilityLabel: 'Thư mục', icon: '▣' },
+  {
+    id: 'folders',
+    label: 'Thư mục',
+    accessibilityLabel: 'Thư mục',
+    icon: 'folder',
+  },
 ] as const;
 
 export default function BottomNavigation({
@@ -40,12 +46,11 @@ export default function BottomNavigation({
               selected === tab.id && styles.selected,
             ])}
           >
-            <Text
-              accessible={false}
-              style={[styles.icon, selected === tab.id && styles.selectedText]}
-            >
-              {tab.icon}
-            </Text>
+            <AppIcon
+              name={tab.icon}
+              size={26}
+              color={selected === tab.id ? theme.surface : theme.muted}
+            />
             <Text
               style={[styles.label, selected === tab.id && styles.selectedText]}
             >
@@ -79,7 +84,6 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   selected: { backgroundColor: theme.primary },
-  icon: { color: theme.muted, fontSize: 20, lineHeight: 24 },
   label: {
     fontSize: 14,
     lineHeight: 20,

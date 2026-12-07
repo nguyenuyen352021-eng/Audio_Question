@@ -1,3 +1,4 @@
+import AppIcon from './AppIcon';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme, interactiveStyle } from './theme';
@@ -49,7 +50,11 @@ export default function GroupHeader({
           (disabled || !group.audios.length) && styles.disabled,
         ])}
       >
-        <Text style={styles.playIcon}>{playing ? '■' : '▶'}</Text>
+        <AppIcon
+          name={playing ? 'stop' : 'play'}
+          size={20}
+          color={theme.surface}
+        />
       </Pressable>
       {onDelete && (
         <Pressable
@@ -95,7 +100,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playIcon: { color: theme.surface, fontSize: 14 },
   deleteButton: {
     width: 34,
     height: 34,

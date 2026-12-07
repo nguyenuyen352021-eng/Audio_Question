@@ -1,0 +1,8 @@
+apply plugin: 'com.android.library'
+
+android {
+  namespace 'com.audioquestion.speechfile'
+  compileSdkVersion rootProject.ext.compileSdkVersion
+  defaultConfig { minSdkVersion rootProject.ext.minSdkVersion }
+}
+dependencies { implementation 'com.facebook.react:react-android' }
