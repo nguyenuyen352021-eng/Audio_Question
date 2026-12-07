@@ -120,6 +120,8 @@ Trong **Thư mục**, chọn thư mục rồi chạm **+** để nhập một ho
 
 Giọng khả dụng phụ thuộc gói giọng nói đã cài trên thiết bị. Nếu thiếu giọng, cần cài trong cài đặt Text to Speech của hệ điều hành. Audio lưu trong sandbox của ứng dụng, không tự xuất vào thư viện Music/Downloads.
 
+Trên Android, `postinstall` chạy `scripts/fix-android-mp3-jni.js` để sửa chữ ký JNI của thư viện mã hóa: `bitrate` và `quality` phải là Kotlin `Int` (JNI `jint`), thay vì `Int?` (Java `Integer`). Nếu không khớp kiểu, mã native có thể nhận sai giá trị và làm ứng dụng crash khi chuyển MP3. Script áp dụng lại an toàn khi cài dependencies; nếu cài với `--ignore-scripts`, chạy `node scripts/fix-android-mp3-jni.js` trước khi build. Script cũng sửa `isTurboModule` thành `false`: encoder dùng cầu nối legacy và cần được React Native New Architecture truy cập qua lớp interop, nếu khai báo TurboModule sẽ gây lỗi “package doesn’t seem to be linked”. Cần build và cài lại app Android để bản sửa native có hiệu lực.
+
 Sau khi cài dependencies bằng `npm install`, cần build lại app để liên kết native modules:
 
 ```sh

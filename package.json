@@ -7,7 +7,8 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "postinstall": "node scripts/fix-android-mp3-jni.js"
   },
   "dependencies": {
     "@audio-question/speech-file": "file:native/speech-file",
